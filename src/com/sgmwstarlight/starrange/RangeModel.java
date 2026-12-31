@@ -10,7 +10,8 @@ import java.util.Calendar;
 final class RangeModel {
     // Full range assumed until the cluster reports its CLTC range. The first valid
     // reading replaces it with CLTC_SHARE of that, so other packs start right too.
-    static final double INITIAL_KM = 380, CLTC_SHARE = 0.75;
+    // The default depends on the car model (Starlight 380 km, Xiangjing PHEV 105 km).
+    static final double INITIAL_KM = CarModel.INITIAL_FULL_KM, CLTC_SHARE = 0.75;
     private static final double ANCHOR_SOC = 50;
     private static final int FIRST = 0x53520101, PREVIOUS = 0x53520102;
     private static final int ENERGY_VERSION = 0x53520103, HISTORY_VERSION = 0x53520104;
@@ -94,7 +95,7 @@ final class RangeModel {
         if (!first && (priorKm() == 0 || initialSoc >= ANCHOR_SOC || lastSoc < initialSoc)) return false;
         if (lastSoc < 5 || !Double.isFinite(instrumentKm)) return false;
         if (instrumentKm == 0 && lastSoc >= 30) return false; // the bus is still starting
-        double km = clip(CLTC_SHARE * 100 * instrumentKm / lastSoc, 20, 700);
+        double km = clip(CLTC_SHARE * 100 * instrumentKm / lastSoc, 20, CarModel.MAX_RANGE_KM);
         boolean corrected = !first && lastSoc == initialSoc;
         if (corrected && km <= initialKm) return false;
         initialKm = km;
@@ -112,7 +113,7 @@ final class RangeModel {
         double drop = startSoc - lastSoc;
         if (drop < 8 || sinceKm < 12) return Double.NaN;
         double value = sinceKm * 100 / drop;
-        return value >= floorKm() && value <= 700 ? value : Double.NaN;
+        return value >= floorKm() && value <= CarModel.MAX_RANGE_KM ? value : Double.NaN;
     }
 
     // The starting value (75% of CLTC) is a guess. It counts as this many kilometres
@@ -170,7 +171,7 @@ final class RangeModel {
 
     double fullKm() {
         double capacity = capacityKwh(), rate = rate();
-        if (capacity > 0 && Double.isFinite(rate)) return clip(100 * capacity / rate, floorKm(), 700);
+        if (capacity > 0 && Double.isFinite(rate)) return clip(100 * capacity / rate, floorKm(), CarModel.MAX_RANGE_KM);
         return distanceFullKm();
     }
 
@@ -217,7 +218,7 @@ final class RangeModel {
     }
 
     private void updateEnergy(Sample s, boolean rebase, boolean ended) {
-        instrumentKm = s.instrumentKm >= 0 && s.instrumentKm <= 700 ? s.instrumentKm : Double.NaN;
+        instrumentKm = s.instrumentKm >= 0 && s.instrumentKm <= CarModel.MAX_RANGE_KM ? s.instrumentKm : Double.NaN;
         ratedKwh = s.ratedKwh > 0 && s.ratedKwh <= 120 ? s.ratedKwh : Double.NaN;
         double kwh = s.availableKwh;
         if (!(kwh >= 0 && kwh <= 120) || (kwh == 0 && lastSoc > 0)
@@ -499,7 +500,7 @@ final class RangeModel {
             m.flow.read(in);
             try {
                 double km = in.readDouble(), soc = in.readDouble();
-                if (km >= 20 && km <= 700 && soc >= 0 && soc <= 100) {
+                if (km >= 20 && km <= CarModel.MAX_RANGE_KM && soc >= 0 && soc <= 100) {
                     m.initialKm = km;
                     m.initialSoc = soc;
                 }
@@ -511,8 +512,8 @@ final class RangeModel {
         if (!(m.lastOdo > 0 && m.lastSoc >= 0 && m.lastSoc <= 100 && m.sinceKm >= 0
                 && m.month % 100 >= 1 && m.month % 100 <= 12 && m.monthlyKm >= 0
                 && m.monthlyKm <= 2000000 && Double.isFinite(m.monthlyKwh)
-                && m.dailyKm >= 0 && m.learnedKm >= 20 && m.learnedKm <= 700
-                && m.estimate >= 0 && m.estimate <= 700 && m.odoAtStep <= m.lastOdo)) {
+                && m.dailyKm >= 0 && m.learnedKm >= 20 && m.learnedKm <= CarModel.MAX_RANGE_KM
+                && m.estimate >= 0 && m.estimate <= CarModel.MAX_RANGE_KM && m.odoAtStep <= m.lastOdo)) {
             throw new IOException("bad stored values");
         }
         return m;

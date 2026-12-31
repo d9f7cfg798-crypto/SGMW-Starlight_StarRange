@@ -7,7 +7,7 @@ import android.content.Context;
 import android.os.Handler;
 import android.util.Log;
 
-/** Read-only F511C properties. Generic Android EV levels and PERF_ODOMETER are placeholders here. */
+/** Read-only F511C/Xiangjing vehicle properties. Every read is range-checked; missing signals stay NaN. */
 final class VehicleReader {
     private Car car;
     private volatile CarPropertyManager properties;
@@ -69,8 +69,12 @@ final class VehicleReader {
         // Same indicator conditions used by the OEM status bar in its 440..622 slot.
         s.assistantIcon = state(557843376, 7) == 1 || state(557843377, 7) == 2
                 || state(557843381, 7) == 2 || state(557843380, 7) == 2;
-        s.instrumentKm = read(559939673, 0, 700); // EV_REMAINING_ODOMETER
-        if (properties == null || state(557842587, 1) != 0) return s;
+        // EV_REMAINING_ODOMETER. Xiangjing is capped at 250 km through CarModel so a
+        // combined-range value (1100 km) is rejected instead of being read as EV range.
+        s.instrumentKm = read(559939673, 0, CarModel.MAX_RANGE_KM);
+        // 星光用 557842587=0 作为读取门槛。享境上若没有这个属性（读到 -1）就放行，
+        // 只有明确读到 1 才按“数据无效”退回；否则缺这一个信号会让 SOC/里程全读不到。
+        if (properties == null || state(557842587, 1) == 1) return s;
         s.odo = read(559939738, 0, 2000000);
         s.soc = read(559939647, 0, 100);   // POWER_BATTERY_SOC, same value as vehicle settings
         s.rawSoc = read(559939602, 0, 100);
@@ -79,7 +83,9 @@ final class VehicleReader {
         s.chargeState = state(557842451, 3);
         s.chargeLamp = state(557842501, 2);
         s.cc = state(557842559, 3);
-        if (state(557842445, 1) == 0 && state(557842447, 1) == 0) {
+        // 星光要求这两个有效位都为 0 才采信电流/电压；享境若没有这两个属性（-1），
+        // 也允许读功率，只要明确读到 1（无效）才不读。
+        if (state(557842445, 1) != 1 && state(557842447, 1) != 1) {
             s.kw = read(559939598, -900, 900) * read(559939600, 100, 600) / 1000;
         }
         // VEHICLE_SPEED_AVERAGE_DRIVEN_ABS, the only live speed on this car.

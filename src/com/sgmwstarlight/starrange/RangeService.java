@@ -138,8 +138,8 @@ public final class RangeService extends Service {
                 main.post(() -> { if (!stopped) overlay.setReading(next); });
             }
             double average = model.history.average();
-            diagnostics = String.format(Locale.US,
-                    "soc=%.1f rawSoc=%.1f odo=%.4f gear=%d charge=%d/%d/%d power=%.3fkW out=%.2f in=%.2f " +
+            diagnostics = "model=" + CarModel.NAME + String.format(Locale.US,
+                    " soc=%.1f rawSoc=%.1f odo=%.4f gear=%d charge=%d/%d/%d power=%.3fkW out=%.2f in=%.2f " +
                     "remaining=%.2f full=%.2f learned=%.2f cycles=%d dayKm=%.3f sinceKm=%.3f hasCharge=%b " +
                     "windowKm=%.3f avg=%.2f sampleTime=%d cltc=%.1f available=%.2f rated=%.2f " +
                     "lastFull=%.2f usable=%.2f energyKm=%.2f rate=%.2f factory=%.2f historyKm=%.3f historyAvg=%.2f " +
