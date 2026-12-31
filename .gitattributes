@@ -1,0 +1,27 @@
+# 团队统一换行符规则（放到各仓库根目录，提交一次即可）
+# 目的：仓库内一律存 LF；Windows 上检出也保持 LF，避免 bash 脚本被改成 CRLF 后跑不起来。
+* text=auto eol=lf
+
+# 文本类（显式声明，防止被识别成二进制或反转）
+*.java   text eol=lf
+*.c      text eol=lf
+*.h      text eol=lf
+*.sh     text eol=lf
+*.md     text eol=lf
+*.xml    text eol=lf
+*.json   text eol=lf
+*.txt    text eol=lf
+
+# 二进制类（不做任何换行转换）
+*.png    binary
+*.jpg    binary
+*.jpeg   binary
+*.webp   binary
+*.gif    binary
+*.bin    binary
+*.so     binary
+*.apk    binary
+*.idsig  binary
+*.keystore binary
+*.jks    binary
+*.zip    binary
