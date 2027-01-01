@@ -42,6 +42,11 @@ final class Dashboard extends LinearLayout {
     private final LinearLayout[] samples = new LinearLayout[styles.length];
     private final GaugeView[] previews = new GaugeView[2];
     private final SideGauge sidePreview;
+    private final TextView[] layoutNames = new TextView[3];
+    private final LinearLayout[] layoutBoxes = new LinearLayout[3];
+    private final GaugeView[] layoutSamples = new GaugeView[3];
+    private LinearLayout layoutRow;
+    private View layoutRule;
     private final View positionRow, positionRule;
     private final TextView permissions, resume, awaitingPermission;
     private final TextView modeNotice;
@@ -209,6 +214,29 @@ final class Dashboard extends LinearLayout {
             });
             row.addView(box,lp(300,122));
         }
+        layoutRule=ui.rule(settings,SETTING_INSET);
+        row=setting("胶囊布局",GAUGE,150);
+        layoutRow=row;
+        String[] layoutTitles={"样式 A · 横排三组","样式 B · 三格紧凑","样式 C · 综合主次"};
+        for(int i=0;i<layoutSamples.length;i++) {
+            if(i>0)ui.gap(row,16,1);
+            LinearLayout box=layoutBoxes[i]=ui.line(true);
+            box.setGravity(Gravity.CENTER);
+            layoutNames[i]=ui.text(layoutTitles[i],19,ui.ink,true);
+            box.addView(layoutNames[i],lp(WRAP,28));
+            ui.gap(box,1,9);
+            GaugeView sample=layoutSamples[i]=new GaugeView(context,false);
+            sample.setLayout(i);
+            sample.setClickable(false);
+            sample.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            box.addView(sample,lp(GaugeView.LAYOUT_W[i],GaugeView.LAYOUT_H[i]));
+            int target=i;
+            box.setOnClickListener(v->{
+                prefs.edit().putString("capsuleLayout","ABC".substring(target,target+1)).apply();
+                refreshChoices();
+            });
+            row.addView(box,lp(300,122));
+        }
         positionRule=ui.rule(settings,SETTING_INSET);
         row=setting("组件位置",POSITION,SETTING_HEIGHT);
         positionRow=row;
@@ -307,10 +335,16 @@ final class Dashboard extends LinearLayout {
         boolean capsule=prefs.getBoolean("capsule",false);
         boolean sidebar=prefs.getBoolean("sidebar",false);
         boolean cover=prefs.getBoolean("coverVoice",false);
-        int key=(widget?1:0)|(cltc?2:0)|(capsule?4:0)|(cover?8:0)|(sidebar?16:0);
+        int layoutIndex=layoutChoice();
+        int key=(widget?1:0)|(cltc?2:0)|(capsule?4:0)|(cover?8:0)|(sidebar?16:0)
+                |(layoutIndex<<5)|((reading.hybrid?1:0)<<7);
         if(key==lastChoice) return;
         lastChoice=key;
         toggle.setChecked(widget);
+        boolean hybrid=reading.hybrid;
+        boolean showLayout=hybrid && !sidebar;
+        layoutRow.setVisibility(showLayout?VISIBLE:GONE);
+        layoutRule.setVisibility(showLayout?VISIBLE:GONE);
         positionRow.setVisibility(sidebar?GONE:VISIBLE);
         positionRule.setVisibility(sidebar?GONE:VISIBLE);
         for(int i=0;i<2;i++) {
@@ -328,6 +362,50 @@ final class Dashboard extends LinearLayout {
             samples[i].setBackground(panel);
             styles[i].setTextColor(chosen?ui.brand:ui.muted);
         }
+        for(int i=0;i<layoutNames.length;i++) {
+            boolean chosen=i==layoutIndex;
+            GradientDrawable panel=round(chosen?ui.soft:ui.bg,20);
+            if(chosen)panel.setStroke(2,ui.selection);
+            layoutBoxes[i].setSelected(chosen);
+            layoutBoxes[i].setBackground(panel);
+            layoutNames[i].setTextColor(chosen?ui.brand:ui.muted);
+        }
+        refreshSamples(layoutIndex);
+    }
+
+    private int layoutChoice() {
+        int i="ABC".indexOf(prefs.getString("capsuleLayout","C"));
+        return i<0?GaugeView.LAYOUT_MAIN:i;
+    }
+
+    // 三里程胶囊预览：混动 + 综合模式下按当前布局绘制，缩略图按缩放到 270 宽。
+    private void refreshSamples(int chosen) {
+        GaugeView plain=previews[0];
+        plain.setLayout(chosen);
+        for(GaugeView g:layoutSamples) if(g!=null) g.update(reading,ui.night,false);
+        if(reading.hybrid && !cltc) {
+            plain.setTriScale(Math.min(5f/6,270f/GaugeView.LAYOUT_W[chosen]));
+            plain.setScaleX(1f); plain.setScaleY(1f);
+            sizeSample(plain,plain.gaugeWidth(),plain.gaugeHeight());
+        } else {
+            plain.setTriScale(1f);
+            plain.setScaleX(5f/6); plain.setScaleY(5f/6);
+            sizeSample(plain,GaugeView.WIDTH,GaugeView.HEIGHT);
+        }
+        for(int i=0;i<layoutSamples.length;i++) {
+            GaugeView g=layoutSamples[i];
+            if(g==null) continue;
+            g.setTriScale(270f/GaugeView.LAYOUT_W[i]);
+            g.setScaleX(1f); g.setScaleY(1f);
+            sizeSample(g,g.gaugeWidth(),g.gaugeHeight());
+        }
+    }
+
+    private void sizeSample(View v,int w,int h) {
+        LinearLayout.LayoutParams params=(LinearLayout.LayoutParams)v.getLayoutParams();
+        if(params==null){v.setLayoutParams(lp(w,h));return;}
+        if(params.width==w && params.height==h) return;
+        params.width=w; params.height=h; v.setLayoutParams(params);
     }
 
     private void updateAccess(boolean widget) {
@@ -349,6 +427,8 @@ final class Dashboard extends LinearLayout {
             updateAccess(toggle.isChecked());
             for(GaugeView sample:previews)sample.update(r,ui.night,cltc);
             sidePreview.update(r,ui.night,cltc);
+            refreshChoices();
+            refreshSamples(layoutChoice());
         }
     }
 }

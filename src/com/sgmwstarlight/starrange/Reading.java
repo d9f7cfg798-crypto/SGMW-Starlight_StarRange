@@ -17,6 +17,10 @@ final class Reading {
     final boolean hybrid;
     final int soc;
     final boolean charging;
+    // 顶部胶囊三条进度条用的百分比（0~100，未知为 -1）：
+    // 纯电 = 纯电预估 ÷ 满电续航（按当前电耗）；燃油 = 燃油预估 ÷ 满油续航（按当前油耗）；
+    // 综合 = 当前综合 ÷（满电续航 + 满油续航）。分母随电耗/油耗动态变化，不是官方 CLTC。
+    final int evPercent, fuelPercent, combPercent;
     static final Reading MISSING = new Reading(null);
 
     private static String decimal(double x) {
@@ -58,6 +62,17 @@ final class Reading {
         combined = !Double.isFinite(ev) ? "—"
                 : !Double.isFinite(oil) ? Long.toString(Math.round(ev))
                 : Long.toString(Math.round(ev + oil));
+        double fullEv = m == null ? Double.NaN : m.fullKm();
+        double fullFuel = m == null ? Double.NaN : m.fuel.fullKm();
+        evPercent = percent(ev, fullEv);
+        fuelPercent = percent(oil, fullFuel);
+        combPercent = percent(ev + oil, fullEv + fullFuel);
+    }
+
+    private static int percent(double value, double full) {
+        if (!Double.isFinite(value) || !Double.isFinite(full) || full <= 0) return -1;
+        long pct = Math.round(value / full * 100);
+        return (int)Math.max(0, Math.min(100, pct));
     }
 
     // 混动车型的“预估”模式显示综合续航（纯电预估 + 预估燃油），“表显”模式显示仪表纯电续航。
@@ -78,6 +93,7 @@ final class Reading {
                 && fuelEst.equals(other.fuelEst) && soh.equals(other.soh)
                 && remaining.equals(other.remaining)
                 && combined.equals(other.combined)
+                && evPercent == other.evPercent && fuelPercent == other.fuelPercent && combPercent == other.combPercent
                 && avg.equals(other.avg) && today.equals(other.today) && since.equals(other.since)
                 && instrument.equals(other.instrument);
     }

@@ -130,6 +130,12 @@ final class FuelModel {
         return 100.0 * v / rate;
     }
 
+    /** 满油按当前油耗能跑的 km（53 L 全满）；胶囊里「燃油百分比」的分母。 */
+    double fullKm() {
+        double r = rate();
+        return Double.isFinite(r) && r > 0 ? 100.0 * TANK_L / r : Double.NaN;
+    }
+
     int samples() { return samples; }
     double totalHevKm() { return totalHevKm; }
     double hevKmSinceAnchor() { return hevKm; }

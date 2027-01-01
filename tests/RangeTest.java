@@ -1329,11 +1329,46 @@ public class RangeTest {
         ok(new Reading(ev).fuelEst.equals("—"), "pure EV hides fuel estimate");
     }
 
+    private static int pctOf(double value, double full) {
+        return (int)Math.max(0, Math.min(100, Math.round(value / full * 100)));
+    }
+
+    private static void capsule() throws Exception {
+        // 顶部三里程胶囊：纯电 / 燃油 / 综合三个百分比，分母按当前电耗、油耗动态算（不是官方 CLTC）
+        RangeModel m = new RangeModel();
+        Sample s = row(0, 0, 60);
+        s.fuelAvg = 3.4; s.fuelKm = 265; s.fuelPct = 25; s.engineRun = 1;
+        push(m, s);
+        Reading r = new Reading(m);
+        ok(r.hybrid && Double.isFinite(m.fullKm()) && Double.isFinite(m.fuel.fullKm()), "dynamic full ranges");
+        near(m.fuel.fullKm(), 100.0 * 53 / 4.8, 0.01, "满油里程 = 53 L ÷ 当前油耗 4.8");
+        ok(m.fullKm() + m.fuel.fullKm() > 1200, "满油满电按当前能耗算，不是官方 CLTC 1100");
+        ok(r.evPercent == pctOf(m.remainingKm(), m.fullKm()), "纯电百分比 = 纯电预估 ÷ 满电续航");
+        ok(r.fuelPercent == pctOf(m.fuelEstimateKm(), m.fuel.fullKm()) && r.fuelPercent == 25,
+                "燃油百分比 = 燃油预估 ÷ 满油续航（油量 25% → 25%）");
+        ok(r.combPercent == pctOf(m.remainingKm() + m.fuelEstimateKm(), m.fullKm() + m.fuel.fullKm()),
+                "综合百分比 = 当前综合 ÷ 满油满电（动态分母）");
+        ok(r.combPercent > 0 && r.combPercent < 50, "当前综合不到满油满电一半");
+        // 满电满油时综合为 100%
+        RangeModel full = new RangeModel();
+        Sample f = row(0, 0, 100);
+        f.fuelAvg = 3.4; f.fuelKm = 1100; f.fuelPct = 100; f.engineRun = 1;
+        push(full, f);
+        Reading fr = new Reading(full);
+        ok(fr.combPercent == 100 && fr.fuelPercent == 100, "满油满电 → 综合 100%");
+        // 纯电车型没有燃油 / 综合百分比
+        RangeModel ev = new RangeModel();
+        Sample e = measured(0, 0, 60, 12.2); e.ratedKwh = 20.5; e.instrumentKm = 228;
+        push(ev, e);
+        Reading er = new Reading(ev);
+        ok(er.fuelPercent == -1 && er.combPercent == -1 && er.evPercent >= 0, "纯电只有纯电百分比");
+    }
+
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
-        fuel(); hev(); battery();
+        fuel(); hev(); battery(); capsule();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));

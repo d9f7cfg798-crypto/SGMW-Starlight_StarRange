@@ -28,6 +28,7 @@ final class Overlay {
     private final Runnable close = this::hideCard;
     private final Runnable clearHint = () -> setHint(false);
     private Reading reading = Reading.MISSING;
+    private int chipW = -1, chipH = -1;
     private View observer;
     private int tone = -1;
     private boolean shown, expanded, cltc, onHome, attached, hint;
@@ -70,8 +71,20 @@ final class Overlay {
     }
 
     private View button() { return visibility.sidebar ? dial : chip; }
-    private int buttonWidth() { return visibility.sidebar ? SideGauge.SIZE : GaugeView.WIDTH; }
-    private int buttonHeight() { return visibility.sidebar ? SideGauge.SIZE : GaugeView.HEIGHT; }
+    private int buttonWidth() { return visibility.sidebar ? SideGauge.SIZE : chip.gaugeWidth(); }
+    private int buttonHeight() { return visibility.sidebar ? SideGauge.SIZE : chip.gaugeHeight(); }
+
+    // 混动三里程胶囊比原胶囊宽/高（三套布局尺寸不同），尺寸变了要同步改窗口大小。
+    private void resize() {
+        if (!attached || visibility.sidebar) return;
+        int w = chip.gaugeWidth(), h = chip.gaugeHeight();
+        if (w == chipW && h == chipH) return;
+        try {
+            wm.updateViewLayout(chip, params(false));
+            chipW = w;
+            chipH = h;
+        } catch (RuntimeException e) { Log.w("StarRange", "Gauge resize failed", e); }
+    }
 
     private void openMileage() {
         if (!expanded || !visibility.card()) return;
@@ -103,6 +116,10 @@ final class Overlay {
 
     void readSettings() {
         cltc = prefs.getBoolean("cltc", false);
+        String value = prefs.getString("capsuleLayout", "C");
+        int want = "A".equals(value) ? GaugeView.LAYOUT_ROW
+                : "B".equals(value) ? GaugeView.LAYOUT_COMPACT : GaugeView.LAYOUT_MAIN;
+        chip.setLayout(want);
         chip.setCapsule(prefs.getBoolean("capsule", false));
         boolean sidebar = prefs.getBoolean("sidebar", false);
         boolean cover = !sidebar && prefs.getBoolean("coverVoice", false);
@@ -123,6 +140,7 @@ final class Overlay {
             if (!cover || attached) position(false);
         }
         repaint();
+        resize();
     }
 
     boolean wantsVoicePosition() { return visibility.cover; }
@@ -226,6 +244,7 @@ final class Overlay {
         if (attached) remove(button());
         if (railAttached) remove(rail);
         shown = attached = railAttached = false;
+        chipW = chipH = -1;
     }
 
     // The alert layer lies above SystemUI. Observe insets from an ordinary overlay
@@ -320,6 +339,8 @@ final class Overlay {
                 button().setVisibility(View.VISIBLE);
                 wm.addView(button(), params(false));
                 attached = true;
+                chipW = chip.gaugeWidth();
+                chipH = chip.gaugeHeight();
             } catch (RuntimeException e) {
                 detachGauge();
                 Log.w("StarRange", "Gauge unavailable", e);
@@ -358,6 +379,7 @@ final class Overlay {
             catch (RuntimeException e) { Log.w("StarRange", "Detail resize failed", e); }
         }
         repaint();
+        resize();
     }
 
     void setTone(int mode) {
@@ -393,6 +415,9 @@ final class Overlay {
                 + " leftInset=" + visibility.leftInset
                 + " coverVoice=" + visibility.cover + " voice=" + visibility.voice
                 + " yielding=" + visibility.yielding + " solid=" + visibility.overVoice()
+                + " layout=" + (chip.layoutStyle() == GaugeView.LAYOUT_ROW ? "A"
+                        : chip.layoutStyle() == GaugeView.LAYOUT_COMPACT ? "B" : "C")
+                + " chip=" + chip.gaugeWidth() + "x" + chip.gaugeHeight()
                 + " passThrough=" + visibility.passTouchesThrough()
                 + " btCall=" + visibility.inCall() + " callWaitMs=" + visibility.callWait();
     }
