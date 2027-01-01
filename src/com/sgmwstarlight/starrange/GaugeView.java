@@ -408,7 +408,7 @@ final class GaugeView extends FrameLayout {
         float x0 = 18, mainW = 158, mainTxCy = 19, mainRowCy = 45;
         int bolt = r.charging ? chargingColor(elapsed) : ink;
         triIcon(c, x0 + 7, mainTxCy, 5, ink, 0.62f);
-        float tx = x0 + 18;
+        float tx = x0 + 20; // 小车比闪电略宽，文字右移 2px 留空
         float lw = label(c, "综合", tx, mainTxCy, 13, secondary, false, false);
         tx += lw + 4;
         float nw = label(c, r.combined, tx, mainTxCy, 28, ink, true, false);
@@ -453,7 +453,7 @@ final class GaugeView extends FrameLayout {
         for (int i = 0; i < 3; i++) {
             float cw = ws[i];
             triIcon(c, x + 7, txCy, i == 0 ? 5 : i == 2 ? 3 : 0, i == 1 ? bolt : ink, 0.6f);
-            float tx = x + 14 + 4;
+            float tx = x + 14 + (i == 0 ? 6 : 4); // 综合的小车略宽，文字多留 2px
             float lw = label(c, labels[i], tx, txCy, 13, secondary, false, false);
             tx += lw + 4;
             float nw = label(c, nums[i], tx, txCy + 1, 23, ink, true, false);
@@ -584,9 +584,11 @@ final class GaugeView extends FrameLayout {
             c.drawLine(-1.5f, 5, -0.5f, 1.5f, p);
             c.drawLine(1.5f, 5, 0.5f, 1.5f, p);
         } else if (id == 5) {
-            // 汽车续航：侧视小车（车身轮廓 + 两个车轮），与纯电的闪电区分开
+            // 汽车续航：侧视小车（车身轮廓 + 两个车轮），与纯电闪电、燃油加油机视觉等大
             c.save();
+            c.scale(1.42f, 1.42f);
             c.translate(-12, -12);
+            p.setStrokeWidth(2.2f / 1.42f); // 放大后线宽保持与其他图标一致
             path.reset();
             path.moveTo(19, 17);
             path.lineTo(21, 17);
@@ -608,6 +610,7 @@ final class GaugeView extends FrameLayout {
             c.drawCircle(17, 17, 2, p);
             c.drawLine(9, 17, 15, 17, p);
             c.restore();
+            line(color, 2.2f); // 还原线宽，后面其他图标/边框不受影响
         } else {
             c.drawLine(-4, -11, -4, -5, p); c.drawLine(4, -11, 4, -5, p);
             c.drawLine(-9, -5, 9, -5, p);
