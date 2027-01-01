@@ -96,14 +96,6 @@ final class Dashboard extends LinearLayout {
             ui.gap(rail,1,12);
         }
         rail.addView(new View(context),weighted(1,0,1));
-        LinearLayout author=ui.line(false);
-        author.setPadding(35,0,10,0); // icon centred below the navigation icons
-        author.setAlpha(0.4f);
-        author.addView(ui.mark(GITHUB,ui.ink),lp(24,24));
-        ui.gap(author,12,1);
-        author.addView(ui.text("Echan1208",19,ui.ink,false),lp(WRAP,MATCH));
-        author.setContentDescription("GitHub Echan1208");
-        rail.addView(author,lp(MATCH,40));
 
         FrameLayout deck=new FrameLayout(context);
         addView(deck,weighted(0,MATCH,1));
