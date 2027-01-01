@@ -2,6 +2,7 @@
 /build/
 /dist/
 /preview/
+/probe/
 *.apk
 *.idsig
 
