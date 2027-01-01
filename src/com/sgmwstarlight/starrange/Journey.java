@@ -122,6 +122,10 @@ final class Journey {
     }
 
     Span trip = new Span(0.1), since = new Span(0.25);
+    /** 已完成行程的汇总，由 RangeService 注入；为 null 时只在内存里统计当前行程。 */
+    TripHistory trips;
+    // 当前行程里的纯电 / HEV 里程与纯电净耗电、结束时仪表油耗（不落盘到 journey 文件）。
+    private double evKm, evKwh, hevKm, lastFuel = Double.NaN;
     /** Power of heater, air conditioning and electronics, learned while standing still. */
     double auxKw = Double.NaN;
     private double cltcPerSoc = Double.NaN, chargeSoc = Double.NaN;
@@ -137,16 +141,31 @@ final class Journey {
      * changes, stops in P, screen-off and an app restart do not.
      */
     void power(int bootCount, long suspendedMs) {
-        if (boot != 0 && (bootCount != boot || suspendedMs - asleepMs > OFF_MS)) trip = new Span(0.1);
+        if (boot != 0 && (bootCount != boot || suspendedMs - asleepMs > OFF_MS)) {
+            finishTrip();
+            trip = new Span(0.1);
+        }
         boot = bootCount;
         asleepMs = suspendedMs;
+    }
+
+    /** 熄火 / 主机休眠：把上一段行程整理成一条汇总交给 TripHistory，并清空本段统计。 */
+    private void finishTrip() {
+        if (trips != null && trip.start != 0 && trip.km >= 1.0 && trip.end > trip.start)
+            trips.add(trip.start, trip.end, trip.km, evKm, evKwh, hevKm, lastFuel);
+        evKm = evKwh = hevKm = 0;
+        lastFuel = Double.NaN;
     }
 
     void record(Sample s, RangeModel m) {
         boolean first = lastTime == 0;
         double distance = first ? 0 : Math.max(0, s.odo - lastOdo);
         long elapsed = first ? 0 : Math.max(0, s.time - lastTime);
-        double net = m.flow.net, back = m.flow.recovered, soc = m.preciseSoc(), range = m.remainingKm();
+        boolean hev = s.engineOn();
+        // 混动时电池净能量主要来自发动机充放电，不代表纯电行驶电耗：
+        // 不给行程 / 自上次充电后的曲线与电耗累计，电耗只按纯电里程算。
+        double net = hev ? Double.NaN : m.flow.net, back = hev ? Double.NaN : m.flow.recovered;
+        double soc = m.preciseSoc(), range = m.remainingKm();
         lastOdo = first ? s.odo : Math.max(lastOdo, s.odo);
         lastTime = s.time;
         if (s.soc >= 20 && Double.isFinite(m.instrumentKm)) cltcPerSoc = m.instrumentKm / s.soc;
@@ -173,6 +192,14 @@ final class Journey {
         } else if (trip.start != 0) {
             add(trip, distance, net, back, hours, range, soc, active || distance > 0, s.time);
         }
+        if (trip.start != 0 && distance > 0) {
+            if (hev) hevKm += distance;
+            else {
+                evKm += distance;
+                if (Double.isFinite(m.flow.net)) evKwh += m.flow.net;
+            }
+        }
+        if (Double.isFinite(m.fuelAvg)) lastFuel = m.fuelAvg;
 
         // startSoc changes only when the model closes a charge. The distance check
         // also covers a first install and an unclean restart.

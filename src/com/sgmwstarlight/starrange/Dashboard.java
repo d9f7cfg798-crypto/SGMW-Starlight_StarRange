@@ -175,7 +175,7 @@ final class Dashboard extends LinearLayout {
         row.setOnClickListener(v->toggle.performClick());
         ui.rule(settings,SETTING_INSET);
         row=setting("组件显示内容",DISPLAY,SETTING_HEIGHT);
-        choices(row,modes,"cltc",Reading.title(true),Reading.title(false),true);
+        choices(row,modes,"cltc",Reading.title(true,false),Reading.title(false,false),true);
         ui.rule(settings,SETTING_INSET);
         row=setting("组件样式",STYLE,156);
         sidePreview=new SideGauge(context,true);
@@ -276,7 +276,7 @@ final class Dashboard extends LinearLayout {
         refreshChoices();
         if ("cltc".equals(key)) {
             modeNotice.removeCallbacks(clearNotice);
-            modeNotice.setText(Reading.message(value));
+            modeNotice.setText(Reading.message(value, reading.hybrid));
             modeNotice.setVisibility(VISIBLE);
             modeNotice.announceForAccessibility(modeNotice.getText());
             modeNotice.postDelayed(clearNotice,5000);
@@ -333,6 +333,10 @@ final class Dashboard extends LinearLayout {
     void update(Reading r, Journey.Snapshot next) {
         reading=r;
         journeys=next;
+        // 混动车型两种模式的称呼不同（纯电续航 / 综合续航），发现燃油信号后换标签。
+        String left=Reading.title(true,r.hybrid), right=Reading.title(false,r.hybrid);
+        if(!left.contentEquals(modes[0].getText())) modes[0].setText(left);
+        if(!right.contentEquals(modes[1].getText())) modes[1].setText(right);
         if(page==SUMMARY) summary.update(r,journeys);
         else if(page==ENERGY) energyPage.update(journeys);
         if(page==SETUP) {

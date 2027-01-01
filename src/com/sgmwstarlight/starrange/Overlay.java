@@ -90,7 +90,7 @@ final class Overlay {
         main.removeCallbacks(clearHint);
         main.removeCallbacks(close);
         setHint(true);
-        card.announceForAccessibility(Reading.message(instrument));
+        card.announceForAccessibility(Reading.message(instrument, reading.hybrid));
         main.postDelayed(clearHint, 5000);
         main.postDelayed(close, 10000);
     }

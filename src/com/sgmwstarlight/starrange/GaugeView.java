@@ -24,11 +24,11 @@ final class GaugeView extends FrameLayout {
     static final int CARD_HEIGHT = 271, CARD_WITH_HINT = 310;
     private static final int MODE_TOP = 198, MODE_HEIGHT = 54, MODE_INSET = 20;
     private static final int MODE_WIDTH = (CARD_WIDTH - 2 * MODE_INSET) / 2;
-    // 享境 PHEV 在详情卡里多出「平均油耗」「燃油续航」两行，卡片相应加高 2 行。
+    // 享境 PHEV 在详情卡里多出「平均油耗」「纯电续航」「燃油续航」三行，卡片相应加高 3 行。
     private static final int ROW = 60;
 
     static int cardHeight(boolean hint, boolean fuel) {
-        return (hint ? CARD_WITH_HINT : CARD_HEIGHT) + (fuel ? 2 * ROW : 0);
+        return (hint ? CARD_WITH_HINT : CARD_HEIGHT) + (fuel ? 3 * ROW : 0);
     }
     static final int PULSE_MS = 2400;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -64,7 +64,7 @@ final class GaugeView extends FrameLayout {
     // keeps its normal click action, including accessibility activation.
     private TextView option(boolean instrument, int left) {
         TextView button = new TextView(getContext());
-        button.setText(Reading.title(instrument));
+        button.setText(Reading.title(instrument, false));
         button.setGravity(Gravity.CENTER);
         button.setIncludeFontPadding(false);
         button.setTextSize(TypedValue.COMPLEX_UNIT_PX, 19);
@@ -119,17 +119,21 @@ final class GaugeView extends FrameLayout {
         if (card) {
             styleOption(instrumentOption, cltc);
             styleOption(estimateOption, !cltc);
-            // 切换按钮是子 View，位置要跟着行数走：享境多两行油耗时整体下移。
-            int top = MODE_TOP + (r.hybrid ? 2 * ROW : 0);
+            // 混动车型的两种模式叫「纯电续航 / 综合续航」，燃油信号第一次到达时要换标签。
+            String left = Reading.title(true, r.hybrid), right = Reading.title(false, r.hybrid);
+            if (!instrumentOption.getText().equals(left)) instrumentOption.setText(left);
+            if (!estimateOption.getText().equals(right)) estimateOption.setText(right);
+            // 切换按钮是子 View，位置要跟着行数走：享境多三行时整体下移。
+            int top = MODE_TOP + (r.hybrid ? 3 * ROW : 0);
             placeOption(instrumentOption, MODE_INSET, top);
             placeOption(estimateOption, MODE_INSET + MODE_WIDTH, top);
         }
         setContentDescription(card
                 ? "打开续航及里程。近期电耗 " + r.avg + " 千瓦时每百公里，"
-                  + (r.hybrid ? "平均油耗 " + r.fuel + " 升每百公里，燃油续航 " + r.fuelKm
-                          + " 公里，油量 " + r.fuelPct + "%，" : "")
+                  + (r.hybrid ? "平均油耗 " + r.fuel + " 升每百公里，纯电续航 " + r.remaining
+                          + " 公里，燃油续航 " + r.fuelKm + " 公里，油量 " + r.fuelPct + "%，" : "")
                   + "当日里程 " + r.today + " 公里，自上次充电后里程 " + r.since + " 公里"
-                : Reading.title(cltc) + " " + r.distance(cltc) + " 公里，电量 " + r.percent + "%");
+                : Reading.title(cltc, r.hybrid) + " " + r.distance(cltc) + " 公里，电量 " + r.percent + "%");
         invalidate();
     }
 
@@ -262,7 +266,7 @@ final class GaugeView extends FrameLayout {
         glass(c, 23.5f);
         symbol(c, 30, 24, 0, r.charging ? chargingColor(elapsed) : ink);
         float start = 55, end = 213;
-        String title = Reading.title(cltc);
+        String title = Reading.title(cltc, r.hybrid);
         fill(ink);
         p.setTextAlign(Paint.Align.LEFT);
         p.setTypeface(Typeface.DEFAULT);
@@ -296,7 +300,7 @@ final class GaugeView extends FrameLayout {
     private void drawDetails(Canvas c) {
         glass(c, 24);
         boolean fuel = r.hybrid;
-        int rows = fuel ? 5 : 3;
+        int rows = fuel ? 6 : 3;
         int modeTop = MODE_TOP + (rows - 3) * ROW;
         int separator = night ? 0x23ffffff : 0x170f263f;
         line(separator, 1);
@@ -313,6 +317,10 @@ final class GaugeView extends FrameLayout {
             symbol(c, 36, y, 3, ink);
             label(c, "平均油耗", 62, y, 20, ink, false, false);
             value(c, r.fuel, "L/100km", y);
+            y += ROW;
+            symbol(c, 36, y, 0, ink);
+            label(c, "纯电续航", 62, y, 20, ink, false, false);
+            value(c, r.remaining, "km", y);
             y += ROW;
             symbol(c, 36, y, 4, ink);
             label(c, "燃油续航", 62, y, 20, ink, false, false);
@@ -334,7 +342,7 @@ final class GaugeView extends FrameLayout {
         fill(night ? 0xff40536b : 0xffffffff);
         c.drawRoundRect(x + 4, modeTop + 4, x + MODE_WIDTH - 4, modeTop + MODE_HEIGHT - 4, 23, 23, p);
         if (getHeight() == cardHeight(true, fuel)) {
-            String text = Reading.message(cltc);
+            String text = Reading.message(cltc, fuel);
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(17);
             label(c, text, (getWidth() - p.measureText(text)) / 2, modeTop + 82, 17, secondary, false, false);

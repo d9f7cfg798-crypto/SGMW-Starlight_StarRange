@@ -220,8 +220,8 @@ public class RangeTest {
         same(restore(save(m)).lastFullKwh,52.1);
         push(m,measured(17000,250,0,0));
         same(m.remainingKm(),0);
-        ok(Reading.message(true).equals("将显示车辆仪表屏续航里程"),"CLTC feedback");
-        ok(Reading.message(false).equals("将根据车辆实时状态显示预估续航里程"),"estimate feedback");
+        ok(Reading.message(true,false).equals("将显示车辆仪表屏续航里程"),"CLTC feedback");
+        ok(Reading.message(false,false).equals("将根据车辆实时状态显示预估续航里程"),"estimate feedback");
     }
 
     // Same odometer and SOC trajectory, different net battery use. No deep cycles.
@@ -868,11 +868,12 @@ public class RangeTest {
     // Feed the model and the journey together, as the service does.
     private static final class Car {
         RangeModel m=new RangeModel(); Journey j=new Journey();
-        double t, km, kwh=50.8; int gear=10, boot=7; long asleep=1000000; Sample last;
+        double t, km, kwh=50.8; int gear=10, boot=7, engine=0; long asleep=1000000; Sample last;
         void push(double seconds, double speed, double kw) {
             t+=seconds; km+=speed*seconds/3600; kwh-=kw*seconds/3600;
             Sample s=measured(t,km,Math.min(100,Math.ceil(100*kwh/50.8-1e-9)),kwh);
             s.rawSoc=Math.min(100,100*kwh/50.8); s.gear=gear; s.kw=kw; s.speed=speed; s.instrumentKm=5.1*s.soc;
+            s.engineRun=engine;
             RangeTest.push(m,s); j.power(boot,asleep); j.record(s,m); last=s;
         }
         void off(double hours) { t+=hours*3600; asleep+=(long)(hours*3600000)-2000; } // car off, head unit suspended
@@ -1075,13 +1076,146 @@ public class RangeTest {
         ok(!r.matches(partial), "fuel change repaints overlay");
         // 燃油读数不持久化：重启后未采到新样之前不显示旧值
         ok(!new Reading(restore(save(m))).hybrid, "fuel readings refresh after restart");
+        // 综合续航 = 纯电预估 + 燃油续航（独立 E10 测试在 hev 中覆盖）
+    }
+
+    private static void hev() throws Exception {
+        // 星光不认发动机：engineRun=-1 / rpm=NaN 时 engineOn 为假
+        Sample ev = row(0, 0, 60);
+        ok(!ev.engineOn(), "missing engine signals keep pure EV behaviour");
+        // 发动机运行（或转速 >= 500）判定为 HEV
+        Sample running = row(0, 0, 60); running.engineRun = 1;
+        ok(running.engineOn(), "engine run flag");
+        Sample idling = row(0, 0, 60); idling.engineRpm = 850;
+        ok(idling.engineOn(), "engine rpm");
+        // 综合续航：混动 Reading 显示纯电+燃油；纯电保持剩余电量
+        RangeModel h = new RangeModel();
+        Sample s = row(0, 0, 60); s.fuelAvg = 3.4; s.fuelKm = 265; s.fuelPct = 25;
+        s.engineRun = 1;
+        push(h, s);
+        Reading r = new Reading(h);
+        long evLeft = Math.round(h.remainingKm());
+        ok(r.combined.equals(Long.toString(evLeft + 265)), "combined range adds fuel range");
+        ok(r.distance(false).equals(r.combined), "estimate mode shows combined range");
+        ok(r.distance(true).equals(r.instrument), "instrument mode stays electric");
+        ok(Reading.title(false, true).equals("综合续航") && Reading.title(true, true).equals("纯电续航"),
+                "hybrid mode titles");
+        ok(Reading.title(false, false).equals("预估续航") && Reading.title(true, false).equals("CLTC续航"),
+                "pure EV titles unchanged");
+        ok(Reading.message(false, true).length() > 0 && Reading.message(true, true).length() > 0,
+                "hybrid mode message");
+
+        // HEV 段不计入纯电电耗窗口与长期均值：先纯电跑 10 km 建立电耗，再 HEV 跑 20 km（电池几乎不耗电）
+        RangeModel m = new RangeModel();
+        Sample a = measured(0, 0, 80, 30); a.engineRun = 0; a.gear = 12; a.discharge = 0; a.recovery = 0;
+        push(m, a);
+        double lastSoc = 80, used = 0;
+        for (int i = 1; i <= 20; i++) { // 纯电 10 km，0.5 km 一步，约 15 kWh/100km
+            Sample x = measured(i * 60, i * 0.5, lastSoc, 30 - used);
+            x.engineRun = 0; x.gear = 12;
+            used += 0.075; lastSoc = 80 - i * 0.5 * 0.35; // 0.35%/km → 约 175 Wh/km? 保持首样有效
+            x.soc = x.rawSoc = lastSoc; x.availableKwh = 30 - used;
+            x.discharge = i * 0.075; x.recovery = 0;
+            push(m, x);
+        }
+        double evWindowKm = m.energy.distance(), evRate = m.rate(), evHistKm = m.history.distance();
+        ok(evWindowKm > 9 && evWindowKm < 11, "pure EV km enters window");
+        ok(evHistKm > 9 && evHistKm < 11, "pure EV km enters history");
+        double off = m.remainingKm();
+        int sec = 20 * 60;
+        for (int i = 1; i <= 40; i++) { // HEV 20 km，SOC 基本不变，电池净耗电接近 0
+            Sample x = measured(sec + i * 60, 10 + i * 0.5, lastSoc, 30 - used);
+            x.engineRun = 1; x.engineRpm = 1800; x.gear = 12;
+            x.availableKwh = 30 - used; x.discharge = 0.02; // 计量表不再前进
+            push(m, x);
+        }
+        same(m.energy.distance(), evWindowKm);
+        same(m.history.distance(), evHistKm);
+        same(m.rate(), evRate);
+        // HEV 里程不按里程扣减，只缓慢向电池剩余电量给出的目标靠拢
+        double hevTarget = m.energyKm();
+        ok(Double.isFinite(hevTarget), "HEV target from battery energy");
+        ok(m.remainingKm() >= hevTarget - 0.5 && m.remainingKm() <= off + 1e-6,
+                "HEV relaxes toward battery target and never debits by distance");
+
+        // 行程级汇总：完成行程后按场景（市区/高速）给电耗修正
+        TripHistory th = new TripHistory();
+        long t0 = 1767225600000L; // 2026-01-01 00:00 UTC+8
+        th.add(t0, t0 + 20 * 60000, 10, 10, 1.8, 0, 3.4);       // 高速 30 km/h? 10km/20min=30 → 市区
+        ok(th.last().scene() == TripHistory.CITY, "30 km/h is city");
+        th.add(t0, t0 + 10 * 60000, 12, 12, 2.16, 0, Double.NaN); // 72 km/h → 高速
+        ok(th.last().scene() == TripHistory.HIGHWAY, "72 km/h is highway");
+        ok(Double.isFinite(th.scenarioRate(TripHistory.CITY)), "city scenario rate");
+        same(th.scenarioRate(TripHistory.CITY), 18);
+        ok(Double.isFinite(th.scenarioRate(TripHistory.HIGHWAY)), "highway scenario rate");
+        same(th.scenarioRate(TripHistory.HIGHWAY), 18);
+        ok(Double.isNaN(th.scenarioRate(TripHistory.MIXED)), "no data for another scene");
+        ok(th.scenarioKm(TripHistory.CITY) == 10, "city evidence km");
+        // 序列化往返
+        ByteArrayOutputStream bout = new ByteArrayOutputStream();
+        th.write(new DataOutputStream(bout));
+        TripHistory back = TripHistory.read(new DataInputStream(new ByteArrayInputStream(bout.toByteArray())));
+        ok(back.size() == 2 && back.last().scene() == TripHistory.HIGHWAY, "trip history round trip");
+        same(back.scenarioRate(TripHistory.CITY), 18);
+        try {
+            TripHistory.read(new DataInputStream(new ByteArrayInputStream(new byte[]{1, 2, 3})));
+            throw new AssertionError("truncated trip history");
+        } catch (IOException expected) { checks++; }
+
+        // RangeModel 分场景修正：当前跑高速，高速公路行程的均值会小权重拉向它；市区行程不影响
+        RangeModel plain = new RangeModel();
+        for (int i = 0; i <= 80; i++) {
+            Sample x = measured(i * 60, i * 1.5, 100 - i * 0.5, 52 - i * 0.24);
+            x.gear = 12; x.speed = 90; x.discharge = i * 0.24; x.recovery = 0;
+            push(plain, x);
+        }
+        same(plain.rate(), 16);
+        RangeModel withHistory = new RangeModel();
+        TripHistory hw = new TripHistory();
+        for (int k = 0; k < 3; k++) hw.add(t0, t0 + 10 * 60000, 15, 15, 3.0, 0, Double.NaN); // 15 km 10 分钟 = 90 km/h，20 kWh/100km
+        withHistory.trips = hw;
+        for (int i = 0; i <= 80; i++) {
+            Sample x = measured(i * 60, i * 1.5, 100 - i * 0.5, 52 - i * 0.24);
+            x.gear = 12; x.speed = 90; x.discharge = i * 0.24; x.recovery = 0;
+            push(withHistory, x);
+        }
+        // 先验 base=16，场景加权 0.35 拉到 20 → 17.4；再与最近 50 km(16) 折半 → 16.7
+        same(withHistory.rate(), 16.7);
+        RangeModel cityOnly = new RangeModel();
+        TripHistory ct = new TripHistory();
+        for (int k = 0; k < 3; k++) ct.add(t0, t0 + 30 * 60000, 10, 10, 1.2, 0, Double.NaN); // 20 km/h 市区 12 kWh/100km
+        cityOnly.trips = ct;
+        for (int i = 0; i <= 80; i++) {
+            Sample x = measured(i * 60, i * 1.5, 100 - i * 0.5, 52 - i * 0.24);
+            x.gear = 12; x.speed = 90; x.discharge = i * 0.24; x.recovery = 0;
+            push(cityOnly, x);
+        }
+        same(cityOnly.rate(), 16);
+
+        // 行程收尾联动：纯电 10 km + HEV 15 km，熄火后并入 TripHistory，且电耗只按纯电段算
+        Car tc = new Car();
+        TripHistory live = new TripHistory();
+        tc.j.trips = live;
+        tc.gear = 12;
+        tc.run(600, 60, 12);            // 纯电 10 km，12 kW
+        tc.engine = 1;
+        tc.run(600, 90, 0.5);           // HEV 15 km，电池几乎不耗电
+        ok(live.size() == 0, "trip not recorded while driving");
+        tc.off(0.5);
+        tc.run(5, 0, 0.4);              // 熄火后重新唤醒，行程结束
+        ok(live.size() == 1, "finished trip recorded");
+        near(live.last().km, 25, 0.05, "trip total km");
+        near(live.last().evKm, 10, 0.05, "pure electric km only");
+        near(live.last().hevKm, 15, 0.05, "hybrid km");
+        near(live.last().rate(), 20, 0.1, "trip electric rate excludes HEV segment");
+        ok(live.last().scene() == TripHistory.HIGHWAY, "25 km in 20 min is highway");
     }
 
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
-        fuel();
+        fuel(); hev();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));

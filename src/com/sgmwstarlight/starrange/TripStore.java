@@ -19,10 +19,23 @@ import java.io.IOException;
  */
 final class TripStore {
     private interface Body { void write(DataOutputStream out) throws IOException; }
-    private final AtomicFile file, journeys;
+    private final AtomicFile file, journeys, tripLog;
     TripStore(Context c) {
         file = new AtomicFile(new File(c.getFilesDir(), "trips.bin"));
         journeys = new AtomicFile(new File(c.getFilesDir(), "journey.bin"));
+        tripLog = new AtomicFile(new File(c.getFilesDir(), "trip_history.bin"));
+    }
+
+    /** 最近 30 条已完成行程的汇总；文件缺失或损坏时从空表开始，不影响其它统计。 */
+    TripHistory loadTripHistory() {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(tripLog.openRead()))) {
+            return TripHistory.read(input);
+        } catch (FileNotFoundException first) {
+            return new TripHistory();
+        } catch (IOException e) {
+            Log.w("StarRange", "Cannot restore trip history", e);
+            return new TripHistory();
+        }
     }
 
     RangeModel load() {
@@ -48,9 +61,14 @@ final class TripStore {
     }
 
     void save(RangeModel m, Journey j) {
+        save(m, j, null);
+    }
+
+    void save(RangeModel m, Journey j, TripHistory history) {
         if (m == null || m.lastTime == 0) return;
         write(file, m::write);
         write(journeys, j::write);
+        if (history != null) write(tripLog, history::write);
     }
 
     private static void write(AtomicFile target, Body body) {

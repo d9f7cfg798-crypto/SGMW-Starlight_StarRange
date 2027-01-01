@@ -35,6 +35,7 @@ public final class RangeService extends Service {
     private Overlay overlay;
     private TripStore store;
     private TripLog trips;
+    private TripHistory tripHistory;
     private RangeModel model;
     private Journey journey;
     private PowerManager power;
@@ -92,7 +93,10 @@ public final class RangeService extends Service {
         registerReceiver(screen, f);
         worker.post(() -> {
             model = store.load();
+            tripHistory = store.loadTripHistory();
+            model.trips = tripHistory;
             journey = store.loadJourney();
+            journey.trips = tripHistory;
             AutoGrant.cleanUp();
             car.connect(this, worker);
             tick.run();
@@ -128,7 +132,7 @@ public final class RangeService extends Service {
             if (watched || journeys == null) journeys = journey.snapshot(model);
             boolean save = model.important || uptime - saved > 30000;
             if (save) {
-                store.save(model, journey);
+                store.save(model, journey, tripHistory);
                 saved = uptime;
             }
             Reading next = new Reading(model);
@@ -145,7 +149,7 @@ public final class RangeService extends Service {
                     "lastFull=%.2f usable=%.2f energyKm=%.2f rate=%.2f factory=%.2f historyKm=%.3f historyAvg=%.2f " +
                     "month=%d monthKm=%.3f monthKWh=%.3f widget=%b " +
                     "netWh=%.3f recoveredWh=%.3f sessionRecoveredKWh=%.4f plugged=%b " +
-                    "fuelAvg=%.2f fuelKm=%.0f fuelPct=%.2f",
+                    "fuelAvg=%.2f fuelKm=%.0f fuelPct=%.2f engine=%d rpm=%.0f hev=%b",
                     s.soc, s.rawSoc, s.odo, s.gear, s.chargeState, s.chargeLamp, s.cc, s.kw, s.discharge, s.recovery,
                     model.remainingKm(), model.fullKm(), model.learnedKm, model.cycles, model.dailyKm,
                     model.sinceKm, model.hasCharge, model.energy.distance(), model.average(), s.time,
@@ -153,18 +157,36 @@ public final class RangeService extends Service {
                     model.energyKm(), model.rate(), s.factoryAvg, model.history.distance(), average,
                     model.month, model.monthlyKm, model.monthMeasured ? model.monthlyKwh : Double.NaN, widgetEnabled,
                     model.flow.net*1000, model.flow.recovered*1000, sessionRecovered, model.charging,
-                    s.fuelAvg, s.fuelKm, s.fuelPct)
+                    s.fuelAvg, s.fuelKm, s.fuelPct, s.engineRun, s.engineRpm, s.engineOn())
                     + String.format(Locale.US, "\n    trip km=%.3f minutes=%.1f kWh=%.3f regen=%.3f aux=%.3f park=%.3f bins=%d"
                     + " | since km=%.3f measured=%.3f kWh=%.3f detailKm=%.3f bins=%d | auxKw=%.2f speed=%.1f",
                     journey.trip.km, (journey.trip.end - journey.trip.start) / 60000.0, journey.trip.kwh,
                     journey.trip.regen, journey.trip.aux, journey.trip.park, journey.trip.bins.size(),
                     journey.since.km, journey.since.measuredKm, journey.since.kwh, journey.since.detailKm,
                     journey.since.bins.size(), journey.auxKw, s.speed)
-                    + String.format(Locale.US, " | initial=%.1f prior=%.1f", model.initialKm, model.priorKm());
+                    + String.format(Locale.US, " | initial=%.1f prior=%.1f", model.initialKm, model.priorKm())
+                    + tripSummary();
         } else if (uptime - goodAt > 5000) {
             diagnostics = "no valid sample, gear=" + s.gear + " odo=" + s.odo + " soc=" + s.soc;
             publishMissing();
         }
+    }
+
+    /** 已完成行程汇总（分场景修正的依据）的紧凑诊断。 */
+    private String tripSummary() {
+        if (tripHistory == null) return "";
+        TripHistory.Trip last = tripHistory.last();
+        return String.format(Locale.US,
+                "\n    tripHist n=%d lastKm=%.1f lastMin=%.0f lastSpeed=%.0f lastRate=%.2f lastHevKm=%.1f lastFuel=%.2f" +
+                " sceneKm=%.1f/%.1f/%.1f sceneRate=%.2f/%.2f/%.2f",
+                tripHistory.size(), last == null ? Double.NaN : last.km,
+                last == null ? Double.NaN : (last.end - last.start) / 60000.0,
+                last == null ? Double.NaN : last.speed(), last == null ? Double.NaN : last.rate(),
+                last == null ? Double.NaN : last.hevKm, last == null ? Double.NaN : last.fuel,
+                tripHistory.scenarioKm(TripHistory.CITY), tripHistory.scenarioKm(TripHistory.MIXED),
+                tripHistory.scenarioKm(TripHistory.HIGHWAY),
+                tripHistory.scenarioRate(TripHistory.CITY), tripHistory.scenarioRate(TripHistory.MIXED),
+                tripHistory.scenarioRate(TripHistory.HIGHWAY));
     }
 
     private void publishMissing() {
@@ -251,7 +273,7 @@ public final class RangeService extends Service {
             if (stopped) return;
             if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction()) || Intent.ACTION_SHUTDOWN.equals(intent.getAction())) {
                 overlay.suppress();
-                worker.post(() -> store.save(model, journey));
+                worker.post(() -> store.save(model, journey, tripHistory));
             } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) wallpaper.refresh();
             worker.post(() -> { nextSample = 0; tick.run(); });
         }
@@ -289,7 +311,7 @@ public final class RangeService extends Service {
         calls.close();
         wallpaper.close();
         worker.post(() -> {
-            store.save(model, journey);
+            store.save(model, journey, tripHistory);
             car.close();
             thread.quitSafely();
         });

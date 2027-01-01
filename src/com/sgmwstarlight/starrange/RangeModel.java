@@ -20,6 +20,10 @@ final class RangeModel {
     final RecentEnergy energy = new RecentEnergy();
     final EnergyHistory history = new EnergyHistory();
     final BatteryFlow flow = new BatteryFlow();
+    // 已完成行程的汇总，由 RangeService 注入；为 null 时（单测、无此功能）不做分场景修正。
+    TripHistory trips;
+    // 当前连续行驶段的里程与时长，只用来判定场景（市区 / 混合 / 高速）。
+    private double sceneKm, sceneMs;
     long lastTime;
     double lastOdo, lastSoc, lastRaw, lastOut, lastIn;
     private double lastPower = Double.NaN; // never integrate across a process restart
@@ -39,6 +43,8 @@ final class RangeModel {
     private double parkedSoc = Double.NaN, parkedRaw = Double.NaN;
     private long parkedAt;
     double factoryAvg = Double.NaN;
+    // 最近一个样本发动机是否在工作（HEV）。用于 HEV 时不要把“电量读数长时间不变”当成 BMS 卡死。
+    private boolean engine;
     // 仪表燃油读数（享境 PHEV）：平均油耗 L/100km、燃油续航 km、油量 %。星光纯电为 NaN。
     double fuelAvg = Double.NaN, fuelKm = Double.NaN, fuelPct = Double.NaN;
     double instrumentKm = Double.NaN, availableKwh = Double.NaN, ratedKwh = Double.NaN;
@@ -148,6 +154,11 @@ final class RangeModel {
         return capacity > 0 ? 100 * capacity / initialKm : Double.NaN;
     }
 
+    private int scene() {
+        if (sceneKm < 2 || sceneMs < 60000) return -1;
+        return TripHistory.scene(sceneKm / (sceneMs / 3600000.0));
+    }
+
     /**
      * Blended kWh/100km used for range. The long-term average is weighed
      * against the fading prior by distance, then the recent window pulls it
@@ -159,6 +170,19 @@ final class RangeModel {
         if (Double.isFinite(prior) && longKm > 0) base = (priorKm * prior + longKm * longRate) / (priorKm + longKm);
         else if (longKm > 0) base = longRate;
         else base = prior;
+        // 分场景修正：同一场景（市区 / 混合 / 高速）已完成行程的纯电电耗足够时，
+        // 按场景里程最多拉到 35% 权重。没有行程记录时完全不参与，结果与旧版一致。
+        int scene = scene();
+        if (trips != null && scene >= 0) {
+            double scenario = trips.scenarioRate(scene);
+            if (Double.isFinite(scenario)) {
+                if (!Double.isFinite(base)) base = scenario;
+                else {
+                    double share = Math.min(0.35, trips.scenarioKm(scene) / 100.0);
+                    base += share * (clip(scenario, 0.7 * base, 1.4 * base) - base);
+                }
+            }
+        }
         // The factory average is only displayed. Some variants report it, and mixing it
         // in would move a new install away from 75% of CLTC before driving.
         double recent = energy.average();
@@ -198,8 +222,9 @@ final class RangeModel {
 
     /** Energy left for the range target in kWh. NaN when unknown. */
     double remainingKwh() {
-        // A frozen BMS energy field is not evidence of zero consumption.
-        double bms = lastOdo - energyOdo > 15 ? Double.NaN : availableKwh;
+        // A frozen BMS energy field is not evidence of zero consumption. Under HEV the
+        // pack is held near the same SOC by the engine, so an unchanged reading is normal.
+        double bms = lastOdo - energyOdo > 15 && !engine ? Double.NaN : availableKwh;
         if (!(lastFullKwh > 0)) return bms;
         double left = lastFullKwh * preciseSoc() / 100;
         double guard = clip((GUARD_FROM - lastSoc) / (GUARD_FROM - GUARD_FULL), 0, 1);
@@ -235,7 +260,7 @@ final class RangeModel {
         history.capacity(ratedKwh, filled ? kwh : Double.NaN);
     }
 
-    private void updateEstimate(double distance, double previousSoc, boolean rebase, double net) {
+    private void updateEstimate(double distance, double previousSoc, boolean rebase, double net, boolean hev) {
         double full = fullKm(), bySoc = full * lastSoc / 100;
         double target = lastSoc <= 0 ? 0 : targetKm(bySoc);
         // After an upgrade or a restart, a parked car may take the new target at once.
@@ -243,6 +268,14 @@ final class RangeModel {
         restored = false;
         if (rebase || realign || lastSoc <= 0) {
             estimate = target;
+            odoAtStep = lastOdo;
+            return;
+        }
+        if (hev) {
+            // 发动机工作（HEV）：纯电续航只跟随电池剩余电量（SOC / 可用电量）给出的目标，
+            // 不按这段混动里程扣减，所以不会出现“HEV 跑高速纯电续航不降反升”的假象。
+            double weight = lastSoc == previousSoc ? 0.01 : clip(0.38 + (15 - lastSoc) / 20, 0.38, 1);
+            estimate = Math.max(0, estimate + weight * (target - estimate));
             odoAtStep = lastOdo;
             return;
         }
@@ -331,6 +364,18 @@ final class RangeModel {
 
     private double consume(Sample s, double distance, long elapsed, double monthShare) {
         double kwh = flow.measure(s, elapsed, lastPower, lastOut, lastIn);
+        if (s.engineOn()) {
+            // 发动机在工作（HEV）：电池净能量主要来自发动机的充放电，低电耗（甚至负值）
+            // 不代表纯电行驶电耗。这段里程和电量不计入纯电电耗窗口 / 长期均值，否则
+            // 纯电续航会被算得虚高。里程的续航扣减仍按电池电量在 updateEstimate 里做。
+            pendingKm = pendingDebit = 0;
+            pendingMs = 0;
+            if (monthShare > 0 && Double.isFinite(kwh)) {
+                monthlyKwh += kwh * monthShare;
+                monthMeasured = true;
+            }
+            return kwh;
+        }
         // Coarse meters may take tens of seconds to move. Only promote those
         // metres to measured distance once a real increment confirms the meter.
         if (pendingMs > 0 && (pendingMs + elapsed > 120000 || monthShare < 1))
@@ -367,6 +412,9 @@ final class RangeModel {
         if (distance < -0.01 || distance > 0.25 + Math.max(0, elapsed) * 240.0 / 3600000) return false;
         if (!first && elapsed >= 0 && elapsed < 30000 && lastSoc - s.soc > 12) return false;
         distance = Math.max(0, distance);
+        // 连续行驶段（用于分场景修正）：停车超过 3 分钟重新累计。
+        if (first || elapsed > 180000) { sceneKm = 0; sceneMs = 0; }
+        if (distance > 0 && elapsed > 0 && elapsed <= 120000) { sceneKm += distance; sceneMs += elapsed; }
         important = first;
         double monthShare = periods(now, distance, elapsed, first);
         if (first) {
@@ -384,6 +432,8 @@ final class RangeModel {
         boolean boundary = active || completed || charging || inferred;
         double net = Double.NaN;
         if (boundary) {
+            sceneKm = 0;
+            sceneMs = 0;
             finishGap(false);
             flow.reset();
             history.chargeBoundary();
@@ -412,7 +462,8 @@ final class RangeModel {
         updateEnergy(s, boundary || first, ended);
         double before = estimate;
         boolean seeded = anchor();
-        updateEstimate(distance, previousSoc, first || boundary || seeded, net);
+        engine = s.engineOn();
+        updateEstimate(distance, previousSoc, first || boundary || seeded, net, engine);
         // A new install starts at exactly 75% of the CLTC range now on the cluster.
         if (seeded && history.distance() == 0) estimate = CLTC_SHARE * instrumentKm;
         if (flow.awaitingStep) {

@@ -37,7 +37,7 @@ final class SideGauge extends View {
         number=reading.distance(cltc);
         ink=white ? 0xffffffff : 0xff0b1016;
         if (preview!=null) preview.update(reading.soc,white,reading.charging);
-        else setContentDescription(Reading.title(cltc)+" "+number+" 公里，电量 "+reading.percent+"%");
+        else setContentDescription(Reading.title(cltc,reading.hybrid)+" "+number+" 公里，电量 "+reading.percent+"%");
         invalidate();
     }
 

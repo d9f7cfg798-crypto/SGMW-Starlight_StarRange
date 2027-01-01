@@ -143,10 +143,12 @@ final class SummaryPage extends LinearLayout {
             dateMinute = now / 60000;
             date.setText(calendar.format(new Date(now)));
         }
-        set(estimate, "预估续航  ", r.remaining, "km");
-        set(instrument, "CLTC续航  ", r.instrument, "km");
         boolean hybrid = r.hybrid;
         fuelBox.setVisibility(hybrid ? VISIBLE : GONE);
+        // 混动车型主数字显示综合续航（纯电预估 + 燃油续航），第二项显示纯电预估；
+        // 星光纯电保持原样：预估续航 / CLTC续航。
+        set(estimate, hybrid ? "综合续航  " : "预估续航  ", hybrid ? r.combined : r.remaining, "km");
+        set(instrument, hybrid ? "纯电预估  " : "CLTC续航  ", hybrid ? r.remaining : r.instrument, "km");
         recentTitle.setText(hybrid ? "近期能耗" : "近期电耗");
         fuelGap.setVisibility(hybrid ? VISIBLE : GONE);
         fuelAvg.setVisibility(hybrid ? VISIBLE : GONE);

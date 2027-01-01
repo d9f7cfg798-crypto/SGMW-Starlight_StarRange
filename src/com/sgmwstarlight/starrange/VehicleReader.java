@@ -67,6 +67,10 @@ final class VehicleReader {
         Sample s = new Sample();
         s.time = System.currentTimeMillis();
         s.gear = state(557842502, 14);
+        // 享境 PHEV 发动机状态：557842458 ENGINE_RUN_ACTIVE（0/1）、559939613 ENGINE_SPEED（rpm）。
+        // 星光纯电没有发动机，读到 NaN/-1 时 Sample.engineOn() 为 false。
+        s.engineRun = state(557842458, 3);
+        s.engineRpm = read(559939613, 0, 12000);
         // Same indicator conditions used by the OEM status bar in its 440..622 slot.
         s.assistantIcon = state(557843376, 7) == 1 || state(557843377, 7) == 2
                 || state(557843381, 7) == 2 || state(557843380, 7) == 2;
