@@ -22,6 +22,10 @@ final class RangeModel {
     final BatteryFlow flow = new BatteryFlow();
     // 已完成行程的汇总，由 RangeService 注入；为 null 时（单测、无此功能）不做分场景修正。
     TripHistory trips;
+    // 充电记录、电池健康度估算、燃油续航估算。三者各自持久化在独立文件里，由 RangeService 经 TripStore 注入/保存。
+    ChargeHistory charges = new ChargeHistory();
+    HealthEstimator health = new HealthEstimator();
+    FuelModel fuel = new FuelModel();
     // 当前连续行驶段的里程与时长，只用来判定场景（市区 / 混合 / 高速）。
     private double sceneKm, sceneMs;
     long lastTime;
@@ -41,6 +45,7 @@ final class RangeModel {
     int installDay;
     private double estimate, odoAtStep;
     private double parkedSoc = Double.NaN, parkedRaw = Double.NaN;
+    private double parkedAvail = Double.NaN, parkedKm = Double.NaN;
     private long parkedAt;
     double factoryAvg = Double.NaN;
     // 最近一个样本发动机是否在工作（HEV）。用于 HEV 时不要把“电量读数长时间不变”当成 BMS 卡死。
@@ -338,6 +343,29 @@ final class RangeModel {
         parkedAt = s.time;
         parkedSoc = s.soc;
         parkedRaw = s.rawSoc;
+        parkedAvail = s.availableKwh;
+        parkedKm = s.instrumentKm;
+    }
+
+    /** 0.1% 原始 SOC 优先，缺失时用整百分点 SOC。 */
+    private static double socOf(Sample s) {
+        return Double.isFinite(s.rawSoc) ? s.rawSoc : s.soc;
+    }
+
+    private double ratedFor(Sample s) {
+        return Double.isFinite(ratedKwh) && ratedKwh > 0 ? ratedKwh
+                : Double.isFinite(s.ratedKwh) && s.ratedKwh > 0 ? s.ratedKwh : 0;
+    }
+
+    /** 充电结束：写入记录，并按 SOC 跨度给健康度估算补一条充电段/满充锚点样本。 */
+    private void endCharging(Sample s) {
+        ChargeHistory.Charge c = charges.finish(s.time, socOf(s), s.availableKwh, s.instrumentKm);
+        if (c == null) return;
+        double rated = ratedFor(s);
+        if (c.socEnd - c.socStart >= HealthEstimator.MIN_JUMP && Double.isFinite(c.availStart)
+                && Double.isFinite(c.availEnd) && c.availEnd > c.availStart)
+            health.chargeSegment(c.socStart, c.availStart, c.socEnd, c.availEnd, s.time, rated);
+        if (c.socEnd >= 99) health.anchor(c.availEnd, c.socEnd, s.time, rated);
     }
 
     // Recover a charge missed while the head unit slept. Require a sustained stationary
@@ -438,6 +466,26 @@ final class RangeModel {
             flow.reset();
             history.chargeBoundary();
             if (!charging && !first) beginCharge();
+            // 充电记录：active 进入/持续时记录，离开时收尾；inferred 是休眠期间完成的充电，凭停放基准重建。
+            if (active) {
+                if (!charging) charges.begin(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+                else charges.extend(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+            } else if (charging) {
+                endCharging(s);
+            } else if (inferred) {
+                double startRaw = Double.isFinite(parkedRaw) ? parkedRaw : parkedSoc;
+                ChargeHistory.Charge rebuilt = charges.rebuild(s.time, startRaw, parkedAvail, parkedKm,
+                        socOf(s), s.availableKwh, s.instrumentKm);
+                if (rebuilt != null) {
+                    double rated = ratedFor(s);
+                    if (rebuilt.socEnd - rebuilt.socStart >= HealthEstimator.MIN_JUMP
+                            && Double.isFinite(rebuilt.availStart) && Double.isFinite(rebuilt.availEnd)
+                            && rebuilt.availEnd > rebuilt.availStart)
+                        health.chargeSegment(rebuilt.socStart, rebuilt.availStart, rebuilt.socEnd,
+                                rebuilt.availEnd, s.time, rated);
+                    if (rebuilt.socEnd >= 99) health.anchor(rebuilt.availEnd, rebuilt.socEnd, s.time, rated);
+                }
+            }
             if (!active) {
                 resetCharge(s.soc);
                 // If power came on while already moving, retain the known post-charge distance.
@@ -477,8 +525,18 @@ final class RangeModel {
         fuelAvg = s.fuelAvg;
         fuelKm = s.fuelKm;
         fuelPct = s.fuelPct;
+        // 健康度：非充电时用 SOC 高水位回落 ≥30 个百分点做放电段标定。
+        health.accept(socOf(s), s.availableKwh, active, s.time, ratedFor(s));
+        // 燃油续航：油量滤波、HEV 里程累计与实测油耗学习（星光纯电的 fuelPct 为 NaN，不会学习）。
+        fuel.observe(s.fuelPct, distance, elapsed, engine, active, first, s.time);
         return true;
     }
+
+    /** 电池健康度估算百分比（≤100），没有标定样本时为 NaN。 */
+    double soh() { return health.soh(ratedKwh); }
+
+    /** 预估燃油续航 km；没有油量信号时为 NaN（纯电车型）。 */
+    double fuelEstimateKm() { return fuel.rangeKm(); }
 
     void write(DataOutput out) throws IOException {
         out.writeInt(MAGIC);

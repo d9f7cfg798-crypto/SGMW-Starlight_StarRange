@@ -1095,13 +1095,14 @@ public class RangeTest {
         push(h, s);
         Reading r = new Reading(h);
         long evLeft = Math.round(h.remainingKm());
-        ok(r.combined.equals(Long.toString(evLeft + 265)), "combined range adds fuel range");
+        long estOil = Math.round(h.fuelEstimateKm());
+        ok(estOil > 0 && r.combined.equals(Long.toString(evLeft + estOil)), "combined range adds fuel estimate");
         ok(r.distance(false).equals(r.combined), "estimate mode shows combined range");
         ok(r.distance(true).equals(r.instrument), "instrument mode stays electric");
-        ok(Reading.title(false, true).equals("综合续航") && Reading.title(true, true).equals("纯电续航"),
+        ok(Reading.title(false, true).equals("综合续航") && Reading.title(true, true).equals("表显续航"),
                 "hybrid mode titles");
-        ok(Reading.title(false, false).equals("预估续航") && Reading.title(true, false).equals("CLTC续航"),
-                "pure EV titles unchanged");
+        ok(Reading.title(false, false).equals("预估续航") && Reading.title(true, false).equals("表显续航"),
+                "pure EV titles");
         ok(Reading.message(false, true).length() > 0 && Reading.message(true, true).length() > 0,
                 "hybrid mode message");
 
@@ -1211,11 +1212,128 @@ public class RangeTest {
         ok(live.last().scene() == TripHistory.HIGHWAY, "25 km in 20 min is highway");
     }
 
+    private static void battery() throws Exception {
+        // ---- 充电记录：起止、BMS 电量 / App 积分 / SOC 推算、健康度充电段标定 ----
+        RangeModel m = new RangeModel();
+        Sample a = measured(0, 0, 40, 8.2);
+        a.ratedKwh = 20.5; a.instrumentKm = 56;
+        push(m, a);
+        Sample b = measured(60, 0, 40, 8.2);
+        b.ratedKwh = 20.5; b.instrumentKm = 56; b.chargeState = 1; b.kw = -12.4;
+        push(m, b);
+        ok(m.charges.active(), "charge session open");
+        for (int i = 1; i <= 10; i++) { // 30 分钟，每 3 分钟一步；SOC 40→70，可用 8.2→14.2
+            Sample c = measured(60 + i * 180, 0, 40 + i * 3, 8.2 + i * 0.6);
+            c.ratedKwh = 20.5; c.instrumentKm = 56 + i * 4.2; c.chargeState = 1; c.kw = -12.4; c.rawSoc = 40 + i * 3;
+            push(m, c);
+        }
+        Sample e = measured(60 + 10 * 180 + 60, 0, 70, 14.2);
+        e.ratedKwh = 20.5; e.instrumentKm = 98; e.chargeState = 2; e.rawSoc = 70;
+        push(m, e);
+        ok(!m.charges.active() && m.charges.size() == 1, "charge recorded once");
+        ChargeHistory.Charge c = m.charges.last();
+        same(c.socStart, 40); same(c.socEnd, 70);
+        same(c.bmsKwh(), 6.0); same(c.socKwh(20.5), 6.15);
+        ok(c.intKwh > 6.1 && c.intKwh < 6.3, "integrated power 12.4 kW x 0.5 h");
+        ok(c.kmAdded() == 42 && c.kmPerKwh() > 6.9 && c.kmPerKwh() < 7.1, "km added per kWh");
+        ok(!c.fast && c.avgKw() > 11 && c.avgKw() < 13 && c.wallKwh() > 6.7 && c.wallKwh() < 6.9, "slow charge fields");
+        // 充电段标定：ΔSOC=30，C = 6.0/0.30 = 20.0 kWh → SOH = 20.0/20.5 = 97.6%
+        ok(m.health.size() == 1, "charge segment sample");
+        near(m.health.capacity(), 20.0, 1e-6, "capacity from charge segment");
+        near(m.soh(), 100 * 20.0 / 20.5, 1e-6, "SOH from charge segment");
+        // 再来一次充到 99.5%：满充锚点 + 充电段（ΔSOC 29.5 不足 30，不记段）
+        Sample f0 = measured(2500, 0, 70, 14.2);
+        f0.ratedKwh = 20.5; f0.instrumentKm = 98; f0.chargeState = 1; f0.kw = -12; f0.rawSoc = 70;
+        push(m, f0);
+        for (int i = 1; i <= 5; i++) {
+            double soc = 70 + i * 5.9; // 到 99.5
+            Sample x = measured(2500 + i * 180, 0, soc, 14.2 + i * 1.16);
+            x.ratedKwh = 20.5; x.instrumentKm = 98 + i * 8; x.chargeState = 1; x.kw = -12; x.rawSoc = soc;
+            push(m, x);
+        }
+        Sample f1 = measured(2500 + 6 * 180 + 30, 0, 100, 20.0);
+        f1.ratedKwh = 20.5; f1.instrumentKm = 140; f1.chargeState = 2; f1.rawSoc = 99.5;
+        push(m, f1);
+        ok(m.charges.size() == 2, "second charge recorded");
+        ok(m.health.size() == 2, "full anchor added, short segment skipped");
+        // 加权中位数：充电段 20.0（权重 30）、满充锚点 20.0/0.995=20.10（权重 99.5）→ 中位落在 20.10
+        near(m.health.capacity(), 20.0 / 0.995, 1e-6, "weighted median picks heavier anchor");
+        ok(m.soh() > 97.5 && m.soh() < 98.5, "SOH around 98%");
+        // 序列化往返
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        m.charges.write(new DataOutputStream(bo));
+        ChargeHistory backCharges = ChargeHistory.read(new DataInputStream(new ByteArrayInputStream(bo.toByteArray())));
+        ok(backCharges.size() == 2 && backCharges.last().socEnd == 99.5, "charge history round trip");
+        bo = new ByteArrayOutputStream();
+        m.health.write(new DataOutputStream(bo));
+        HealthEstimator backHealth = HealthEstimator.read(new DataInputStream(new ByteArrayInputStream(bo.toByteArray())));
+        ok(backHealth.size() == 2 && Math.abs(backHealth.capacity() - m.health.capacity()) < 1e-9, "health round trip");
+        // 异常值过滤：容量 8 kWh 的样本被丢弃
+        HealthEstimator filter = new HealthEstimator();
+        filter.anchor(8.0, 99, 1000L, 20.5);
+        filter.chargeSegment(30, 10, 65, 16.8, 2000L, 20.5); // 6.8/0.35 = 19.43 kWh
+        ok(filter.size() == 1 && filter.capacity() > 19 && filter.capacity() < 20, "outlier filtered");
+        // 休眠期间完成的充电：无开始时间，重建一条记录（不完整）
+        RangeModel h = new RangeModel();
+        Sample p = measured(0, 0, 50, 10.25); p.ratedKwh = 20.5; p.instrumentKm = 70;
+        push(h, p);
+        Sample q = measured(600, 0, 80, 16.4); q.ratedKwh = 20.5; q.instrumentKm = 112;
+        push(h, q);
+        ok(h.charges.size() == 1 && !h.charges.last().complete(), "missed charge rebuilt without start time");
+        same(h.charges.last().bmsKwh(), 6.15);
+        ok(h.health.size() == 1, "rebuilt charge also calibrates capacity");
+
+        // ---- 燃油估算：先验 4.8 → HEV 实测学习 → 场景修正 ----
+        RangeModel f = new RangeModel();
+        Sample s0 = measured(0, 0, 60, 12.2);
+        s0.ratedKwh = 20.5; s0.instrumentKm = 75; s0.fuelPct = 25.0; s0.fuelKm = 265; s0.fuelAvg = 3.4;
+        s0.engineRun = 0; s0.gear = 12;
+        push(f, s0);
+        ok(Double.isFinite(f.fuelEstimateKm()), "fuel estimate from prior");
+        near(f.fuelEstimateKm(), 25.0 / 100 * 53 / 4.8 * 100, 0.01, "prior 4.8 gives theoretical range");
+        for (int i = 1; i <= 20; i++) { // HEV 20 km，60 km/h；油量 25.0 → 22.75（一档 2.25）
+            Sample x = measured(i * 60, i, 60, 12.2);
+            x.ratedKwh = 20.5; x.instrumentKm = 75; x.gear = 12; x.engineRun = 1; x.fuelKm = 265;
+            x.fuelPct = i >= 10 ? 22.75 : 25.0;
+            push(f, x);
+        }
+        ok(f.fuel.samples() == 1, "one HEV fuel sample after >=2% drop and >=15 km");
+        near(f.fuel.learnedRate(), (25.0 - 22.75) / 100 * 53 / 15 * 100, 0.01, "learned L/100km");
+        ok(f.fuelEstimateKm() > 195 && f.fuelEstimateKm() < 215, "estimate below theoretical after high use");
+        ok(new Reading(f).fuelEst.equals(Long.toString(Math.round(f.fuelEstimateKm()))), "Reading fuelEst");
+        // 只降 1.5%（死区内）不触发新样本
+        int before = f.fuel.samples();
+        for (int i = 21; i <= 45; i++) {
+            Sample x = measured(i * 60, i, 60, 12.2);
+            x.ratedKwh = 20.5; x.instrumentKm = 75; x.gear = 12; x.engineRun = 1; x.fuelPct = 21.25; x.fuelKm = 265;
+            push(f, x);
+        }
+        ok(f.fuel.samples() == before, "small drop below learn threshold keeps sample count");
+        // 加油上跳 ≥5 个百分点：重置锚点，不产生样本
+        Sample refuel = measured(46 * 60, 45, 60, 12.2);
+        refuel.ratedKwh = 20.5; refuel.instrumentKm = 75; refuel.gear = 10; refuel.fuelPct = 80.0; refuel.fuelKm = 840;
+        push(f, refuel);
+        near(f.fuel.pct(), 80.0, 1e-6, "refuel follows raw level");
+        ok(f.fuel.samples() == before, "refuel does not create a fuel sample");
+        ok(f.fuel.rangeKm() > 700 && f.fuel.rangeKm() < 900, "full tank estimate");
+        // 序列化往返
+        ByteArrayOutputStream fb = new ByteArrayOutputStream();
+        f.fuel.write(new DataOutputStream(fb));
+        FuelModel backFuel = FuelModel.read(new DataInputStream(new ByteArrayInputStream(fb.toByteArray())));
+        ok(backFuel.samples() == f.fuel.samples() && Math.abs(backFuel.pct() - 80.0) < 1e-9, "fuel round trip");
+        // 星光纯电：没有油量信号，不学习、无预估
+        RangeModel ev = new RangeModel();
+        Sample v = measured(0, 0, 60, 12.2); v.ratedKwh = 20.5; v.instrumentKm = 228;
+        push(ev, v);
+        ok(Double.isNaN(ev.fuelEstimateKm()) && Double.isNaN(ev.fuel.learnedRate()), "pure EV has no fuel estimate");
+        ok(new Reading(ev).fuelEst.equals("—"), "pure EV hides fuel estimate");
+    }
+
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
-        fuel(); hev();
+        fuel(); hev(); battery();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));

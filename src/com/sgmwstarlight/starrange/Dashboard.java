@@ -25,19 +25,20 @@ final class Dashboard extends LinearLayout {
         void showEnergyInfo();
     }
 
-    static final int SUMMARY=0, ENERGY=1, SETUP=2;
-    private static final String[] TITLES={"行程汇总","行程能耗","设置"};
-    private static final int[] GLYPHS={ROUTE,WHEEL,SETTINGS};
+    static final int SUMMARY=0, ENERGY=1, BATTERY=2, SETUP=3;
+    private static final String[] TITLES={"行程汇总","行程能耗","电池与充电","设置"};
+    private static final int[] GLYPHS={ROUTE,WHEEL,PLUG,SETTINGS};
     private final MileageUi ui;
     private final SharedPreferences prefs;
     private final Actions actions;
     private final SummaryPage summary;
     private final EnergyPage energyPage;
+    private final BatteryPage batteryPage;
     private final LinearLayout settings, header;
-    private final LinearLayout[] nav = new LinearLayout[3];
-    private final TextView[] navText = new TextView[3], modes = new TextView[2], styles = new TextView[3];
+    private final LinearLayout[] nav = new LinearLayout[4];
+    private final TextView[] navText = new TextView[4], modes = new TextView[2], styles = new TextView[3];
     private final TextView[] positions = new TextView[2];
-    private final Mark[] navMarks = new Mark[3];
+    private final Mark[] navMarks = new Mark[4];
     private final LinearLayout[] samples = new LinearLayout[styles.length];
     private final GaugeView[] previews = new GaugeView[2];
     private final SideGauge sidePreview;
@@ -116,8 +117,11 @@ final class Dashboard extends LinearLayout {
             switchPage(ENERGY);
         },resume);
         summary.setPadding(40,26,44,28);
+        batteryPage=new BatteryPage(ui);
+        batteryPage.setPadding(40,26,44,28);
         deck.addView(summary,new FrameLayout.LayoutParams(MATCH,MATCH));
         deck.addView(energyPage,new FrameLayout.LayoutParams(MATCH,MATCH));
+        deck.addView(batteryPage,new FrameLayout.LayoutParams(MATCH,MATCH));
 
         header=ui.line(true);
         header.setPadding(48,20,48,32);
@@ -259,6 +263,7 @@ final class Dashboard extends LinearLayout {
         page=next;
         summary.setVisibility(next==SUMMARY?VISIBLE:GONE);
         energyPage.setVisibility(next==ENERGY?VISIBLE:GONE);
+        batteryPage.setVisibility(next==BATTERY?VISIBLE:GONE);
         header.setVisibility(next==SETUP?VISIBLE:GONE);
         if (next!=SETUP) hideModeNotice();
         for(int i=0;i<nav.length;i++) {
@@ -339,6 +344,7 @@ final class Dashboard extends LinearLayout {
         if(!right.contentEquals(modes[1].getText())) modes[1].setText(right);
         if(page==SUMMARY) summary.update(r,journeys);
         else if(page==ENERGY) energyPage.update(journeys);
+        else if(page==BATTERY) batteryPage.update(r);
         if(page==SETUP) {
             updateAccess(toggle.isChecked());
             for(GaugeView sample:previews)sample.update(r,ui.night,cltc);

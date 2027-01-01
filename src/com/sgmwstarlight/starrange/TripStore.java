@@ -19,11 +19,56 @@ import java.io.IOException;
  */
 final class TripStore {
     private interface Body { void write(DataOutputStream out) throws IOException; }
-    private final AtomicFile file, journeys, tripLog;
+    private final AtomicFile file, journeys, tripLog, chargeLog, healthLog, fuelLog;
     TripStore(Context c) {
         file = new AtomicFile(new File(c.getFilesDir(), "trips.bin"));
         journeys = new AtomicFile(new File(c.getFilesDir(), "journey.bin"));
         tripLog = new AtomicFile(new File(c.getFilesDir(), "trip_history.bin"));
+        chargeLog = new AtomicFile(new File(c.getFilesDir(), "charge_history.bin"));
+        healthLog = new AtomicFile(new File(c.getFilesDir(), "health_history.bin"));
+        fuelLog = new AtomicFile(new File(c.getFilesDir(), "fuel_history.bin"));
+    }
+
+    /** 充电记录：文件缺失或损坏时从空表开始，不影响其它统计。 */
+    ChargeHistory loadCharges() {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(chargeLog.openRead()))) {
+            return ChargeHistory.read(input);
+        } catch (FileNotFoundException first) {
+            return new ChargeHistory();
+        } catch (IOException e) {
+            Log.w("StarRange", "Cannot restore charge history", e);
+            return new ChargeHistory();
+        }
+    }
+
+    /** 电池健康度标定样本；缺失时待标定。 */
+    HealthEstimator loadHealth() {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(healthLog.openRead()))) {
+            return HealthEstimator.read(input);
+        } catch (FileNotFoundException first) {
+            return new HealthEstimator();
+        } catch (IOException e) {
+            Log.w("StarRange", "Cannot restore health history", e);
+            return new HealthEstimator();
+        }
+    }
+
+    /** 燃油续航估算状态；缺失时从先验 4.8 L/100km 重新学习。 */
+    FuelModel loadFuel() {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(fuelLog.openRead()))) {
+            return FuelModel.read(input);
+        } catch (FileNotFoundException first) {
+            return new FuelModel();
+        } catch (IOException e) {
+            Log.w("StarRange", "Cannot restore fuel history", e);
+            return new FuelModel();
+        }
+    }
+
+    void saveExtras(ChargeHistory charges, HealthEstimator health, FuelModel fuel) {
+        if (charges != null) write(chargeLog, charges::write);
+        if (health != null) write(healthLog, health::write);
+        if (fuel != null) write(fuelLog, fuel::write);
     }
 
     /** 最近 30 条已完成行程的汇总；文件缺失或损坏时从空表开始，不影响其它统计。 */

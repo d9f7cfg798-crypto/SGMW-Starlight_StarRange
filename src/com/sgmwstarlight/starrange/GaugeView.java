@@ -24,11 +24,11 @@ final class GaugeView extends FrameLayout {
     static final int CARD_HEIGHT = 271, CARD_WITH_HINT = 310;
     private static final int MODE_TOP = 198, MODE_HEIGHT = 54, MODE_INSET = 20;
     private static final int MODE_WIDTH = (CARD_WIDTH - 2 * MODE_INSET) / 2;
-    // 享境 PHEV 在详情卡里多出「平均油耗」「纯电续航」「燃油续航」三行，卡片相应加高 3 行。
+    // 享境 PHEV 在详情卡里多出「实测油耗」「纯电续航」「预估燃油」「表显燃油」四行，卡片相应加高 4 行。
     private static final int ROW = 60;
 
     static int cardHeight(boolean hint, boolean fuel) {
-        return (hint ? CARD_WITH_HINT : CARD_HEIGHT) + (fuel ? 3 * ROW : 0);
+        return (hint ? CARD_WITH_HINT : CARD_HEIGHT) + (fuel ? 4 * ROW : 0);
     }
     static final int PULSE_MS = 2400;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -123,15 +123,16 @@ final class GaugeView extends FrameLayout {
             String left = Reading.title(true, r.hybrid), right = Reading.title(false, r.hybrid);
             if (!instrumentOption.getText().equals(left)) instrumentOption.setText(left);
             if (!estimateOption.getText().equals(right)) estimateOption.setText(right);
-            // 切换按钮是子 View，位置要跟着行数走：享境多三行时整体下移。
-            int top = MODE_TOP + (r.hybrid ? 3 * ROW : 0);
+            // 切换按钮是子 View，位置要跟着行数走：享境多四行时整体下移。
+            int top = MODE_TOP + (r.hybrid ? 4 * ROW : 0);
             placeOption(instrumentOption, MODE_INSET, top);
             placeOption(estimateOption, MODE_INSET + MODE_WIDTH, top);
         }
         setContentDescription(card
                 ? "打开续航及里程。近期电耗 " + r.avg + " 千瓦时每百公里，"
-                  + (r.hybrid ? "平均油耗 " + r.fuel + " 升每百公里，纯电续航 " + r.remaining
-                          + " 公里，燃油续航 " + r.fuelKm + " 公里，油量 " + r.fuelPct + "%，" : "")
+                  + (r.hybrid ? "实测油耗 " + r.fuelRate + " 升每百公里，纯电续航 " + r.remaining
+                          + " 公里，预估燃油续航 " + r.fuelEst + " 公里，表显燃油续航 " + r.fuelKm
+                          + " 公里，油量 " + r.fuelPct + "%，" : "")
                   + "当日里程 " + r.today + " 公里，自上次充电后里程 " + r.since + " 公里"
                 : Reading.title(cltc, r.hybrid) + " " + r.distance(cltc) + " 公里，电量 " + r.percent + "%");
         invalidate();
@@ -300,7 +301,7 @@ final class GaugeView extends FrameLayout {
     private void drawDetails(Canvas c) {
         glass(c, 24);
         boolean fuel = r.hybrid;
-        int rows = fuel ? 6 : 3;
+        int rows = fuel ? 7 : 3;
         int modeTop = MODE_TOP + (rows - 3) * ROW;
         int separator = night ? 0x23ffffff : 0x170f263f;
         line(separator, 1);
@@ -315,15 +316,19 @@ final class GaugeView extends FrameLayout {
         if (fuel) {
             y += ROW;
             symbol(c, 36, y, 3, ink);
-            label(c, "平均油耗", 62, y, 20, ink, false, false);
-            value(c, r.fuel, "L/100km", y);
+            label(c, "实测油耗", 62, y, 20, ink, false, false);
+            value(c, r.fuelRate, "L/100km", y);
             y += ROW;
             symbol(c, 36, y, 0, ink);
             label(c, "纯电续航", 62, y, 20, ink, false, false);
             value(c, r.remaining, "km", y);
             y += ROW;
             symbol(c, 36, y, 4, ink);
-            label(c, "燃油续航", 62, y, 20, ink, false, false);
+            label(c, "预估燃油", 62, y, 20, ink, false, false);
+            value(c, r.fuelEst, "km", y);
+            y += ROW;
+            symbol(c, 36, y, 3, ink);
+            label(c, "表显燃油", 62, y, 20, ink, false, false);
             value(c, r.fuelKm, "km", y);
         }
         y += ROW;

@@ -100,7 +100,7 @@ final class SummaryPage extends LinearLayout {
         LinearLayout recentRow = row(box);
         recentRow.addView(recent = new Small("最近 50 km", "kWh/100km"), weighted(0, MATCH, 1));
         recentRow.addView(fuelGap = new View(ui.c), lp(16, 1));
-        recentRow.addView(fuelAvg = new Small("平均油耗", "L/100km"), weighted(0, MATCH, 1));
+        recentRow.addView(fuelAvg = new Small("表显油耗", "L/100km"), weighted(0, MATCH, 1));
         // 两列并排后这卡需要更宽，本月统计的两个短数字（km / kWh）仍放得下。
         bottom.addView(box, weighted(0, MATCH, 1.35f));
         ui.gap(bottom, 22, 1);
@@ -148,13 +148,13 @@ final class SummaryPage extends LinearLayout {
         // 混动车型主数字显示综合续航（纯电预估 + 燃油续航），第二项显示纯电预估；
         // 星光纯电保持原样：预估续航 / CLTC续航。
         set(estimate, hybrid ? "综合续航  " : "预估续航  ", hybrid ? r.combined : r.remaining, "km");
-        set(instrument, hybrid ? "纯电预估  " : "CLTC续航  ", hybrid ? r.remaining : r.instrument, "km");
+        set(instrument, hybrid ? "纯电预估  " : "表显续航  ", hybrid ? r.remaining : r.instrument, "km");
         recentTitle.setText(hybrid ? "近期能耗" : "近期电耗");
         fuelGap.setVisibility(hybrid ? VISIBLE : GONE);
         fuelAvg.setVisibility(hybrid ? VISIBLE : GONE);
         if (hybrid) {
             set(fuelPct, "油量  ", r.fuelPct, "%");
-            set(fuelKm, "燃油续航  ", r.fuelKm, "km");
+            set(fuelKm, "预估燃油  ", r.fuelEst, "km");
         }
         Journey.Part trip = j == null ? null : j.trip, since = j == null ? null : j.since;
         boolean known = trip != null && trip.present;
