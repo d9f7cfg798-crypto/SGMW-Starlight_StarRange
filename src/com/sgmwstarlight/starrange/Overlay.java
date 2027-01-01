@@ -157,7 +157,7 @@ final class Overlay {
     private LayoutParams params(boolean details) {
         LayoutParams p = new LayoutParams(
                 details ? GaugeView.CARD_WIDTH : buttonWidth(),
-                details ? (hint ? GaugeView.CARD_WITH_HINT : GaugeView.CARD_HEIGHT) : buttonHeight(),
+                details ? GaugeView.cardHeight(hint, reading.hybrid) : buttonHeight(),
                 LayoutParams.TYPE_SYSTEM_ALERT, LayoutParams.FLAG_NOT_FOCUSABLE
                     | LayoutParams.FLAG_NOT_TOUCH_MODAL | LayoutParams.FLAG_LAYOUT_IN_SCREEN
                     | LayoutParams.FLAG_LAYOUT_NO_LIMITS | LayoutParams.FLAG_HARDWARE_ACCELERATED
@@ -350,7 +350,13 @@ final class Overlay {
     }
 
     void setReading(Reading next) {
+        boolean fuelChanged = next.hybrid != reading.hybrid;
         reading = next;
+        // 享境 PHEV 的详情卡比星光纯电多两行，第一次读到燃油信号时把已展开的卡片撑开。
+        if (fuelChanged && expanded) {
+            try { wm.updateViewLayout(card, params(hint)); }
+            catch (RuntimeException e) { Log.w("StarRange", "Detail resize failed", e); }
+        }
         repaint();
     }
 

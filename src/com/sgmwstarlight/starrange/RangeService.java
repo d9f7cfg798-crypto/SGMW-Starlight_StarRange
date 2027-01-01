@@ -144,14 +144,16 @@ public final class RangeService extends Service {
                     "windowKm=%.3f avg=%.2f sampleTime=%d cltc=%.1f available=%.2f rated=%.2f " +
                     "lastFull=%.2f usable=%.2f energyKm=%.2f rate=%.2f factory=%.2f historyKm=%.3f historyAvg=%.2f " +
                     "month=%d monthKm=%.3f monthKWh=%.3f widget=%b " +
-                    "netWh=%.3f recoveredWh=%.3f sessionRecoveredKWh=%.4f plugged=%b",
+                    "netWh=%.3f recoveredWh=%.3f sessionRecoveredKWh=%.4f plugged=%b " +
+                    "fuelAvg=%.2f fuelKm=%.0f fuelPct=%.2f",
                     s.soc, s.rawSoc, s.odo, s.gear, s.chargeState, s.chargeLamp, s.cc, s.kw, s.discharge, s.recovery,
                     model.remainingKm(), model.fullKm(), model.learnedKm, model.cycles, model.dailyKm,
                     model.sinceKm, model.hasCharge, model.energy.distance(), model.average(), s.time,
                     model.instrumentKm, model.availableKwh, model.ratedKwh, model.lastFullKwh, model.remainingKwh(),
                     model.energyKm(), model.rate(), s.factoryAvg, model.history.distance(), average,
                     model.month, model.monthlyKm, model.monthMeasured ? model.monthlyKwh : Double.NaN, widgetEnabled,
-                    model.flow.net*1000, model.flow.recovered*1000, sessionRecovered, model.charging)
+                    model.flow.net*1000, model.flow.recovered*1000, sessionRecovered, model.charging,
+                    s.fuelAvg, s.fuelKm, s.fuelPct)
                     + String.format(Locale.US, "\n    trip km=%.3f minutes=%.1f kWh=%.3f regen=%.3f aux=%.3f park=%.3f bins=%d"
                     + " | since km=%.3f measured=%.3f kWh=%.3f detailKm=%.3f bins=%d | auxKw=%.2f speed=%.1f",
                     journey.trip.km, (journey.trip.end - journey.trip.start) / 60000.0, journey.trip.kwh,

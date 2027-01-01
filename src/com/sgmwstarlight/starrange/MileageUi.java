@@ -28,6 +28,7 @@ final class MileageUi {
             DISPLAY=16, POSITION=17,
             NAVIGATE=18, CHARGED=19, STAR=20, DOWN=21, INFO=22, WHEEL=23, THERMO=24, RECOVER=25, PARKED=26, ROUTE=27;
     static final int GITHUB=28;
+    static final int FUEL=29;
     static final Typeface NUMBER=Typeface.create("sans-serif",Typeface.NORMAL);
     static final int MATCH=-1, WRAP=-2;
     final boolean night;
@@ -270,6 +271,13 @@ final class MileageUi {
                     path.cubicTo(28,7,28,16,21,16);path.lineTo(11,16);
                     path.cubicTo(4,16,4,25,11,25);path.lineTo(21,25);
                     canvas.drawPath(path,p);canvas.drawCircle(26.5f,25,2.2f,p);break;
+                case FUEL:
+                    // 加油机：机身、显示窗、油枪软管
+                    canvas.drawRoundRect(6,9,19,28,2.5f,2.5f,p);
+                    canvas.drawRoundRect(9,12,16,17,1.2f,1.2f,p);
+                    segment(canvas,9,21,16,21);
+                    chain(canvas,19,14,24,14,24,22,22.5f,25);
+                    break;
                 case WHEEL:
                     canvas.drawCircle(16,16,12.7f,p);canvas.drawCircle(16,16,3.6f,p);
                     segment(canvas,4,15,12,15);segment(canvas,20,15,28,15);segment(canvas,16,20,16,28);break;

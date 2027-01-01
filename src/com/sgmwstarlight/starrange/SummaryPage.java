@@ -22,8 +22,11 @@ final class SummaryPage extends LinearLayout {
     interface Open { void energy(boolean sinceCharge); }
     private final MileageUi ui;
     private final TextView estimate, instrument, date;
+    private final LinearLayout fuelBox;
+    private final TextView fuelPct, fuelKm, recentTitle;
     private final Big tripKm, tripTime, tripRate;
-    private final Small sinceKm, sinceRate, total, recent, today, month, used;
+    private final Small sinceKm, sinceRate, total, recent, fuelAvg, today, month, used;
+    private final View fuelGap;
     private final Badge badge;
     private final SimpleDateFormat calendar = new SimpleDateFormat("yyyy年M月d日  EEEE", Locale.CHINA);
     private long dateMinute = -1;
@@ -43,6 +46,19 @@ final class SummaryPage extends LinearLayout {
         ui.gap(top, 14, 1);
         instrument = ui.text("", 32, ui.ink, false);
         top.addView(instrument, lp(WRAP, MATCH));
+        // 享境 PHEV 才显示油量与燃油续航；星光纯电读不到燃油信号，整组隐藏。
+        fuelBox = ui.line(false);
+        fuelBox.addView(new View(ui.c), lp(40, 1));
+        fuelBox.addView(ui.mark(FUEL, ui.warm), lp(28, 28));
+        ui.gap(fuelBox, 12, 1);
+        fuelPct = ui.text("", 32, ui.ink, false);
+        fuelBox.addView(fuelPct, lp(WRAP, MATCH));
+        fuelBox.addView(new View(ui.c), lp(30, 1));
+        fuelBox.addView(ui.mark(ROUTE, ui.warm), lp(28, 28));
+        ui.gap(fuelBox, 12, 1);
+        fuelKm = ui.text("", 32, ui.ink, false);
+        fuelBox.addView(fuelKm, lp(WRAP, MATCH));
+        top.addView(fuelBox, lp(WRAP, MATCH));
         top.addView(new View(ui.c), weighted(0, 1, 1));
         top.addView(resume, lp(210, 54));
         date = ui.text("", 23, ui.muted, false);
@@ -80,8 +96,13 @@ final class SummaryPage extends LinearLayout {
 
         LinearLayout bottom = ui.line(false);
         LinearLayout box = card("近期电耗", PULSE, ui.blue, false);
-        row(box).addView(recent = new Small("最近 50 km", "kWh/100km"), weighted(0, MATCH, 1));
-        bottom.addView(box, weighted(0, MATCH, 1));
+        recentTitle = (TextView)((LinearLayout)box.getChildAt(0)).getChildAt(2);
+        LinearLayout recentRow = row(box);
+        recentRow.addView(recent = new Small("最近 50 km", "kWh/100km"), weighted(0, MATCH, 1));
+        recentRow.addView(fuelGap = new View(ui.c), lp(16, 1));
+        recentRow.addView(fuelAvg = new Small("平均油耗", "L/100km"), weighted(0, MATCH, 1));
+        // 两列并排后这卡需要更宽，本月统计的两个短数字（km / kWh）仍放得下。
+        bottom.addView(box, weighted(0, MATCH, 1.35f));
         ui.gap(bottom, 22, 1);
         box = card("当日里程", CALENDAR, ui.blue, false);
         row(box).addView(today = new Small("今日行驶", "km"), weighted(0, MATCH, 1));
@@ -91,7 +112,7 @@ final class SummaryPage extends LinearLayout {
         values = row(box);
         values.addView(month = new Small("本月里程", "km"), weighted(0, MATCH, 1));
         values.addView(used = new Small("本月消耗电量", "kWh"), weighted(0, MATCH, 1));
-        bottom.addView(box, weighted(0, MATCH, 1.35f));
+        bottom.addView(box, weighted(0, MATCH, 1));
         addView(bottom, weighted(MATCH, 0, 1));
         update(Reading.MISSING, null);
     }
@@ -124,6 +145,15 @@ final class SummaryPage extends LinearLayout {
         }
         set(estimate, "预估续航  ", r.remaining, "km");
         set(instrument, "CLTC续航  ", r.instrument, "km");
+        boolean hybrid = r.hybrid;
+        fuelBox.setVisibility(hybrid ? VISIBLE : GONE);
+        recentTitle.setText(hybrid ? "近期能耗" : "近期电耗");
+        fuelGap.setVisibility(hybrid ? VISIBLE : GONE);
+        fuelAvg.setVisibility(hybrid ? VISIBLE : GONE);
+        if (hybrid) {
+            set(fuelPct, "油量  ", r.fuelPct, "%");
+            set(fuelKm, "燃油续航  ", r.fuelKm, "km");
+        }
         Journey.Part trip = j == null ? null : j.trip, since = j == null ? null : j.since;
         boolean known = trip != null && trip.present;
         tripKm.bind(trip == null ? "—" : known ? decimal(trip.km) : "0.0", "km");
@@ -133,6 +163,7 @@ final class SummaryPage extends LinearLayout {
         sinceRate.bind(since == null ? "—" : decimal(since.rate));
         total.bind(r.odometer);
         recent.bind(r.avg);
+        fuelAvg.bind(r.fuel);
         today.bind(r.today);
         month.bind(r.monthly);
         used.bind(r.used);
@@ -144,7 +175,7 @@ final class SummaryPage extends LinearLayout {
     }
 
     private void set(TextView view, String name, String value, String unit) {
-        String text = name + value + " " + unit;
+        String text = name + value + ("%".equals(unit) ? "" : " ") + unit;
         if (text.contentEquals(view.getText())) return;
         SpannableStringBuilder label = new SpannableStringBuilder(text);
         int a = name.length(), b = a + value.length(), flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;

@@ -6,6 +6,9 @@ import java.util.Locale;
 final class Reading {
     final String remaining, instrument, percent, avg, today, since;
     final String monthly, used, odometer, full, learned, longRate, cycles, available, rated;
+    // 享境 PHEV 仪表燃油读数：平均油耗 L/100km、燃油续航 km、油量 %。星光纯电都为 “—”。
+    final String fuel, fuelKm, fuelPct;
+    final boolean hybrid;
     final int soc;
     final boolean charging;
     static final Reading MISSING = new Reading(null);
@@ -32,6 +35,10 @@ final class Reading {
         cycles = m == null ? "—" : Integer.toString(m.cycles);
         available = m == null ? "—" : decimal(m.availableKwh);
         rated = m == null ? "—" : decimal(m.ratedKwh);
+        fuel = m == null ? "—" : decimal(m.fuelAvg);
+        fuelKm = m == null || !Double.isFinite(m.fuelKm) ? "—" : Long.toString(Math.round(m.fuelKm));
+        fuelPct = m == null || !Double.isFinite(m.fuelPct) ? "—" : Integer.toString((int)Math.round(m.fuelPct));
+        hybrid = m != null && (Double.isFinite(m.fuelAvg) || Double.isFinite(m.fuelKm) || Double.isFinite(m.fuelPct));
     }
 
     String distance(boolean cltc) { return cltc ? instrument : remaining; }
@@ -42,8 +49,9 @@ final class Reading {
 
     boolean matches(Reading other) {
         return other != null && soc == other.soc && charging == other.charging
-                && remaining.equals(other.remaining) && avg.equals(other.avg)
-                && today.equals(other.today) && since.equals(other.since)
+                && hybrid == other.hybrid && fuel.equals(other.fuel) && fuelKm.equals(other.fuelKm)
+                && fuelPct.equals(other.fuelPct) && remaining.equals(other.remaining)
+                && avg.equals(other.avg) && today.equals(other.today) && since.equals(other.since)
                 && instrument.equals(other.instrument);
     }
 }

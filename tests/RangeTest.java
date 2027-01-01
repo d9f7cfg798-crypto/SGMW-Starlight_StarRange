@@ -1050,10 +1050,38 @@ public class RangeTest {
         ok(AdbShell.localNames("tcp:5557, localabstract:a,localabstract:b").toString().equals("[a, b]"),"several sockets");
     }
 
+    private static void fuel() throws Exception {
+        // 星光纯电：没有燃油信号，Reading 不应显示油耗
+        RangeModel ev = new RangeModel();
+        push(ev, row(0, 0, 60));
+        Reading noFuel = new Reading(ev);
+        ok(!noFuel.hybrid && noFuel.fuel.equals("—") && noFuel.fuelKm.equals("—")
+                && noFuel.fuelPct.equals("—"), "pure EV hides fuel");
+        // 享境 PHEV：仪表平均油耗 / 燃油续航 / 油量照搬到 Reading，油量取整
+        RangeModel m = new RangeModel();
+        Sample s = row(0, 0, 60);
+        s.fuelAvg = 3.4; s.fuelKm = 265; s.fuelPct = 25.1;
+        push(m, s);
+        Reading r = new Reading(m);
+        ok(r.hybrid, "hybrid flags fuel readings");
+        ok(r.fuel.equals("3.4") && r.fuelKm.equals("265") && r.fuelPct.equals("25"), "fuel values");
+        // 只回来一部分时仍按混动显示，缺的项是 —
+        Sample only = row(60, 0, 60);
+        only.fuelKm = 264.6;
+        push(m, only);
+        Reading partial = new Reading(m);
+        ok(partial.hybrid && partial.fuel.equals("—") && partial.fuelKm.equals("265")
+                && partial.fuelPct.equals("—"), "partial fuel");
+        ok(!r.matches(partial), "fuel change repaints overlay");
+        // 燃油读数不持久化：重启后未采到新样之前不显示旧值
+        ok(!new Reading(restore(save(m))).hybrid, "fuel readings refresh after restart");
+    }
+
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
+        fuel();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));

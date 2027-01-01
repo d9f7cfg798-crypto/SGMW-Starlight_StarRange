@@ -24,6 +24,12 @@ final class GaugeView extends FrameLayout {
     static final int CARD_HEIGHT = 271, CARD_WITH_HINT = 310;
     private static final int MODE_TOP = 198, MODE_HEIGHT = 54, MODE_INSET = 20;
     private static final int MODE_WIDTH = (CARD_WIDTH - 2 * MODE_INSET) / 2;
+    // 享境 PHEV 在详情卡里多出「平均油耗」「燃油续航」两行，卡片相应加高 2 行。
+    private static final int ROW = 60;
+
+    static int cardHeight(boolean hint, boolean fuel) {
+        return (hint ? CARD_WITH_HINT : CARD_HEIGHT) + (fuel ? 2 * ROW : 0);
+    }
     static final int PULSE_MS = 2400;
     private static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG);
@@ -79,6 +85,14 @@ final class GaugeView extends FrameLayout {
         option.setTypeface(selected ? MEDIUM : Typeface.DEFAULT);
     }
 
+    private static void placeOption(TextView option, int left, int top) {
+        LayoutParams lp = (LayoutParams) option.getLayoutParams();
+        if (lp.leftMargin == left && lp.topMargin == top) return;
+        lp.leftMargin = left;
+        lp.topMargin = top;
+        option.setLayoutParams(lp);
+    }
+
     boolean isCapsule() { return capsule; }
 
     void setSolidBackground(boolean value) {
@@ -105,9 +119,16 @@ final class GaugeView extends FrameLayout {
         if (card) {
             styleOption(instrumentOption, cltc);
             styleOption(estimateOption, !cltc);
+            // 切换按钮是子 View，位置要跟着行数走：享境多两行油耗时整体下移。
+            int top = MODE_TOP + (r.hybrid ? 2 * ROW : 0);
+            placeOption(instrumentOption, MODE_INSET, top);
+            placeOption(estimateOption, MODE_INSET + MODE_WIDTH, top);
         }
         setContentDescription(card
-                ? "打开续航及里程。近期电耗 " + r.avg + " 千瓦时每百公里，当日里程 " + r.today + " 公里，自上次充电后里程 " + r.since + " 公里"
+                ? "打开续航及里程。近期电耗 " + r.avg + " 千瓦时每百公里，"
+                  + (r.hybrid ? "平均油耗 " + r.fuel + " 升每百公里，燃油续航 " + r.fuelKm
+                          + " 公里，油量 " + r.fuelPct + "%，" : "")
+                  + "当日里程 " + r.today + " 公里，自上次充电后里程 " + r.since + " 公里"
                 : Reading.title(cltc) + " " + r.distance(cltc) + " 公里，电量 " + r.percent + "%");
         invalidate();
     }
@@ -274,31 +295,49 @@ final class GaugeView extends FrameLayout {
 
     private void drawDetails(Canvas c) {
         glass(c, 24);
+        boolean fuel = r.hybrid;
+        int rows = fuel ? 5 : 3;
+        int modeTop = MODE_TOP + (rows - 3) * ROW;
         int separator = night ? 0x23ffffff : 0x170f263f;
         line(separator, 1);
-        c.drawLine(24, 69.5f, getWidth() - 24, 69.5f, p);
-        c.drawLine(24, 129.5f, getWidth() - 24, 129.5f, p);
-        symbol(c, 36, 40, 0, ink);
-        symbol(c, 36, 100, 1, ink);
-        symbol(c, 36, 160, 2, ink);
-        label(c, "近期电耗", 62, 40, 20, ink, false, false);
-        value(c, r.avg, "kWh/100km", 40);
-        label(c, "当日里程", 62, 100, 20, ink, false, false);
-        value(c, r.today, "km", 100);
-        label(c, "自上次充电后里程", 62, 160, 20, ink, false, false);
-        value(c, r.since, "km", 160);
+        for (int i = 1; i < rows; i++) {
+            float y = 69.5f + (i - 1) * ROW;
+            c.drawLine(24, y, getWidth() - 24, y, p);
+        }
+        int y = 40;
+        symbol(c, 36, y, 0, ink);
+        label(c, "近期电耗", 62, y, 20, ink, false, false);
+        value(c, r.avg, "kWh/100km", y);
+        if (fuel) {
+            y += ROW;
+            symbol(c, 36, y, 3, ink);
+            label(c, "平均油耗", 62, y, 20, ink, false, false);
+            value(c, r.fuel, "L/100km", y);
+            y += ROW;
+            symbol(c, 36, y, 4, ink);
+            label(c, "燃油续航", 62, y, 20, ink, false, false);
+            value(c, r.fuelKm, "km", y);
+        }
+        y += ROW;
+        symbol(c, 36, y, 1, ink);
+        label(c, "当日里程", 62, y, 20, ink, false, false);
+        value(c, r.today, "km", y);
+        y += ROW;
+        symbol(c, 36, y, 2, ink);
+        label(c, "自上次充电后里程", 62, y, 20, ink, false, false);
+        value(c, r.since, "km", y);
 
         fill(night ? 0x66091322 : 0x1412243a);
-        c.drawRoundRect(MODE_INSET, MODE_TOP, CARD_WIDTH - MODE_INSET,
-                MODE_TOP + MODE_HEIGHT, 27, 27, p);
+        c.drawRoundRect(MODE_INSET, modeTop, CARD_WIDTH - MODE_INSET,
+                modeTop + MODE_HEIGHT, 27, 27, p);
         int x = MODE_INSET + (cltc ? 0 : MODE_WIDTH);
         fill(night ? 0xff40536b : 0xffffffff);
-        c.drawRoundRect(x + 4, MODE_TOP + 4, x + MODE_WIDTH - 4, MODE_TOP + MODE_HEIGHT - 4, 23, 23, p);
-        if (getHeight() == CARD_WITH_HINT) {
+        c.drawRoundRect(x + 4, modeTop + 4, x + MODE_WIDTH - 4, modeTop + MODE_HEIGHT - 4, 23, 23, p);
+        if (getHeight() == cardHeight(true, fuel)) {
             String text = Reading.message(cltc);
             p.setTypeface(Typeface.DEFAULT);
             p.setTextSize(17);
-            label(c, text, (getWidth() - p.measureText(text)) / 2, 280, 17, secondary, false, false);
+            label(c, text, (getWidth() - p.measureText(text)) / 2, modeTop + 82, 17, secondary, false, false);
         }
     }
 
@@ -329,6 +368,21 @@ final class GaugeView extends FrameLayout {
             fill(color);
             c.drawCircle(-4.5f, 3.5f, 1.45f, p);
             c.drawCircle(0.5f, 3.5f, 1.45f, p);
+        } else if (id == 3) {
+            // 加油机：机身 + 显示窗 + 油枪软管
+            c.drawRoundRect(-10, -9, 2, 11, 3, 3, p);
+            c.drawRoundRect(-7, -6, 0, -1, 1.5f, 1.5f, p);
+            c.drawLine(-7, 4, 0, 4, p);
+            path.reset();
+            path.moveTo(2, -3); path.lineTo(8, -3); path.lineTo(8, 5);
+            path.cubicTo(8, 9, 6, 11, 3, 11);
+            c.drawPath(path, p);
+        } else if (id == 4) {
+            // 续航：透视道路（两边线向远处收拢 + 中间虚线）
+            c.drawLine(-9, 11, -1, -10, p);
+            c.drawLine(9, 11, 1, -10, p);
+            c.drawLine(-1.5f, 5, -0.5f, 1.5f, p);
+            c.drawLine(1.5f, 5, 0.5f, 1.5f, p);
         } else {
             c.drawLine(-4, -11, -4, -5, p); c.drawLine(4, -11, 4, -5, p);
             c.drawLine(-9, -5, 9, -5, p);

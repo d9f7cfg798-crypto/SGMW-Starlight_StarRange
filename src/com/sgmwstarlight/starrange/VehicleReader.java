@@ -14,6 +14,7 @@ final class VehicleReader {
     private boolean warned;
     private volatile boolean closed;
     private double lastFactory = Double.NaN;
+    private double lastFuelAvg = Double.NaN, lastFuelKm = Double.NaN, lastFuelPct = Double.NaN;
     private double ratedKwh = Double.NaN;
     private long lastCheck;
 
@@ -93,13 +94,31 @@ final class VehicleReader {
         s.discharge = read(559939606, 0, 10000);
         s.recovery = read(559939607, 0, 10000);
         if (s.time - lastCheck > 15000 || s.time < lastCheck) {
+            // 559939700 在 VHAL 的 VehicleProperty 枚举里叫 AVERAGE_POWER_CONSUMPTION_50KM，
+            // 是仪表近 50 km 平均电耗（kWh/100km），不是油耗：享境 HEV 行驶实测 4.9~5.8，
+            // 正好等于 App 自己按电池功率算出的近 50 km 窗口电量 2.6 kWh，两者对得上。
+            // 它在星光上也是同一个含义，所以恢复为电耗的仪表参考值（仅在没有自测数据时兜底）。
             lastFactory = read(559939700, 0.1, 99.9);
             ratedKwh = read(559939605, 10, 120);
+            // 享境 PHEV 的燃油信号（VHAL VehicleProperty 枚举名）：
+            //   559939761 AVERAGE_FUEL_CONSUMPTION_IC  仪表平均油耗 L/100km（实车 3.3~3.5，随行驶变化）
+            //   559939760 DISTANCE_TO_EMPTY_IC         仪表燃油续航 km（实车 265）
+            //   559941251 FUEL_LEVEL_PERCENT           油量 %（实车 22.7~25.1；557844098=1 表示无效）
+            // 同段 0x2160 的 AVERAGE_FUEL_CONSUMPTION_50KM(559939689)、CUMULATIVE_AVERAGE_FUEL_CONSUMPTION
+            // (559939691)、FUEL_VEHICLE_REMAINING_ODOMETER(559939694) 以及标准的 FUEL_LEVEL(291504903=15000)、
+            // RANGE_REMAINING(291504904=50000) 在实车上都是常数 0/占位值，不采用。
+            // 星光纯电没有这些信号，读到 NaN，界面不显示油耗。
+            lastFuelAvg = read(559939761, 0, 50);
+            lastFuelKm = read(559939760, 0, 2000);
+            lastFuelPct = state(557844098, 1) == 1 ? Double.NaN : read(559941251, 0, 100);
             lastCheck = s.time;
         }
         s.ratedKwh = ratedKwh;
         s.availableKwh = read(559939601, 0, 120);
         s.factoryAvg = lastFactory;
+        s.fuelAvg = lastFuelAvg;
+        s.fuelKm = lastFuelKm;
+        s.fuelPct = lastFuelPct;
         return s;
     }
 }

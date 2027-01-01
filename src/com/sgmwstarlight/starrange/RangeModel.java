@@ -38,7 +38,9 @@ final class RangeModel {
     private double estimate, odoAtStep;
     private double parkedSoc = Double.NaN, parkedRaw = Double.NaN;
     private long parkedAt;
-    private double factoryAvg = Double.NaN;
+    double factoryAvg = Double.NaN;
+    // 仪表燃油读数（享境 PHEV）：平均油耗 L/100km、燃油续航 km、油量 %。星光纯电为 NaN。
+    double fuelAvg = Double.NaN, fuelKm = Double.NaN, fuelPct = Double.NaN;
     double instrumentKm = Double.NaN, availableKwh = Double.NaN, ratedKwh = Double.NaN;
     double lastFullKwh = Double.NaN;
     private double energyOdo;
@@ -421,6 +423,9 @@ final class RangeModel {
         lastOut = s.discharge;
         lastIn = s.recovery;
         factoryAvg = s.factoryAvg;
+        fuelAvg = s.fuelAvg;
+        fuelKm = s.fuelKm;
+        fuelPct = s.fuelPct;
         return true;
     }
 
