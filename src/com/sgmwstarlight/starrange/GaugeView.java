@@ -407,7 +407,7 @@ final class GaugeView extends FrameLayout {
     private void drawTriMain(Canvas c, float w, long elapsed) {
         float x0 = 18, mainW = 158, mainTxCy = 19, mainRowCy = 45;
         int bolt = r.charging ? chargingColor(elapsed) : ink;
-        triIcon(c, x0 + 7, mainTxCy, 0, bolt, 0.62f);
+        triIcon(c, x0 + 7, mainTxCy, 5, ink, 0.62f);
         float tx = x0 + 18;
         float lw = label(c, "综合", tx, mainTxCy, 13, secondary, false, false);
         tx += lw + 4;
@@ -452,7 +452,7 @@ final class GaugeView extends FrameLayout {
         float x = padX;
         for (int i = 0; i < 3; i++) {
             float cw = ws[i];
-            triIcon(c, x + 7, txCy, i == 2 ? 3 : 0, i == 2 ? ink : bolt, 0.6f);
+            triIcon(c, x + 7, txCy, i == 0 ? 5 : i == 2 ? 3 : 0, i == 1 ? bolt : ink, 0.6f);
             float tx = x + 14 + 4;
             float lw = label(c, labels[i], tx, txCy, 13, secondary, false, false);
             tx += lw + 4;
@@ -583,6 +583,31 @@ final class GaugeView extends FrameLayout {
             c.drawLine(9, 11, 1, -10, p);
             c.drawLine(-1.5f, 5, -0.5f, 1.5f, p);
             c.drawLine(1.5f, 5, 0.5f, 1.5f, p);
+        } else if (id == 5) {
+            // 汽车续航：侧视小车（车身轮廓 + 两个车轮），与纯电的闪电区分开
+            c.save();
+            c.translate(-12, -12);
+            path.reset();
+            path.moveTo(19, 17);
+            path.lineTo(21, 17);
+            path.cubicTo(21.6f, 17, 22, 16.6f, 22, 16);
+            path.lineTo(22, 13);
+            path.cubicTo(22, 12.1f, 21.3f, 11.3f, 20.5f, 11.1f);
+            path.cubicTo(18.7f, 10.6f, 16, 10, 16, 10);
+            path.cubicTo(13.3f, 9.4f, 14.7f, 8.6f, 13.8f, 7.7f);
+            path.cubicTo(13.3f, 7.3f, 12.7f, 7, 12, 7);
+            path.lineTo(5, 7);
+            path.cubicTo(4.4f, 7, 3.9f, 7.4f, 3.6f, 7.9f);
+            path.lineTo(2.2f, 10.8f);
+            path.lineTo(2, 12);
+            path.lineTo(2, 16);
+            path.cubicTo(2, 16.6f, 2.4f, 17, 3, 17);
+            path.lineTo(5, 17);
+            c.drawPath(path, p);
+            c.drawCircle(7, 17, 2, p);
+            c.drawCircle(17, 17, 2, p);
+            c.drawLine(9, 17, 15, 17, p);
+            c.restore();
         } else {
             c.drawLine(-4, -11, -4, -5, p); c.drawLine(4, -11, 4, -5, p);
             c.drawLine(-9, -5, 9, -5, p);
