@@ -343,6 +343,8 @@ final class RangeModel {
         parkedAt = s.time;
         parkedSoc = s.soc;
         parkedRaw = s.rawSoc;
+        // 车机断电瞬间原始 SOC 偶发为 0，存下来会让下一次休眠充电出现「0% → xx%」的假起点。
+        if (Double.isFinite(parkedRaw) && parkedRaw <= 0 && parkedSoc > 1) parkedRaw = Double.NaN;
         parkedAvail = s.availableKwh;
         parkedKm = s.instrumentKm;
     }
@@ -468,12 +470,17 @@ final class RangeModel {
             if (!charging && !first) beginCharge();
             // 充电记录：active 进入/持续时记录，离开时收尾；inferred 是休眠期间完成的充电，凭停放基准重建。
             if (active) {
-                if (!charging) charges.begin(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
-                else charges.extend(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+                // 服务在充电中途重启时进行中的会话会丢：charging 已为 true 但 open 为 false，补一次 begin。
+                if (!charging || !charges.active())
+                    charges.begin(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+                charges.extend(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
             } else if (charging) {
                 endCharging(s);
             } else if (inferred) {
-                double startRaw = Double.isFinite(parkedRaw) ? parkedRaw : parkedSoc;
+                // 停放基准可能抓到关机瞬间的 0 读数：起始 SOC 不合法就退回停放 SOC，避免出现「0% → 56%」。
+                double startRaw = Double.isFinite(parkedRaw) && parkedRaw > 0 ? parkedRaw : parkedSoc;
+                if (!(startRaw > 0) || !(startRaw < socOf(s)))
+                    startRaw = Double.isFinite(parkedSoc) && parkedSoc > 0 ? parkedSoc : Double.NaN;
                 ChargeHistory.Charge rebuilt = charges.rebuild(s.time, startRaw, parkedAvail, parkedKm,
                         socOf(s), s.availableKwh, s.instrumentKm);
                 if (rebuilt != null) {

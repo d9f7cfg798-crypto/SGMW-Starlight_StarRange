@@ -160,7 +160,7 @@ public final class RangeService extends Service {
                     "month=%d monthKm=%.3f monthKWh=%.3f widget=%b " +
                     "netWh=%.3f recoveredWh=%.3f sessionRecoveredKWh=%.4f plugged=%b " +
                     "fuelAvg=%.2f fuelKm=%.0f fuelPct=%.2f engine=%d rpm=%.0f hev=%b " +
-                    "soh=%.1f chargeN=%d chargeNow=%b fuelEst=%.0f fuelRate=%.2f fuelSamples=%d fuelHevKm=%.1f",
+                    "soh=%.1f chargeN=%d chargeNow=%b fuelEst=%.0f fuelRate=%.2f fuelSamples=%d fuelHevKm=%.1f lock=%b/%b",
                     s.soc, s.rawSoc, s.odo, s.gear, s.chargeState, s.chargeLamp, s.cc, s.kw, s.discharge, s.recovery,
                     model.remainingKm(), model.fullKm(), model.learnedKm, model.cycles, model.dailyKm,
                     model.sinceKm, model.hasCharge, model.energy.distance(), model.average(), s.time,
@@ -170,7 +170,8 @@ public final class RangeService extends Service {
                     model.flow.net*1000, model.flow.recovered*1000, sessionRecovered, model.charging,
                     s.fuelAvg, s.fuelKm, s.fuelPct, s.engineRun, s.engineRpm, s.engineOn(),
                     model.soh(), model.charges.size(), model.charges.active(), model.fuelEstimateKm(),
-                    model.fuel.learnedRate(), model.fuel.samples(), model.fuel.totalHevKm())
+                    model.fuel.learnedRate(), model.fuel.samples(), model.fuel.totalHevKm(),
+                    holdingCharge, chargeLock.isHeld())
                     + String.format(Locale.US, "\n    trip km=%.3f minutes=%.1f kWh=%.3f regen=%.3f aux=%.3f park=%.3f bins=%d"
                     + " | since km=%.3f measured=%.3f kWh=%.3f detailKm=%.3f bins=%d | auxKw=%.2f speed=%.1f",
                     journey.trip.km, (journey.trip.end - journey.trip.start) / 60000.0, journey.trip.kwh,

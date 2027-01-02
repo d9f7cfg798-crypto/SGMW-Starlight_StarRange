@@ -16,6 +16,7 @@ final class BatteryPage extends LinearLayout {
     private final LinearLayout fuelCard;
     private final TextView fuelValue, fuelNote, fuelScene;
     private final TextView chargeBadge, chargeEmpty, chargeTitle, chargeCompare;
+    private final TextView chargeLive;
     private final TextView historyHead, historyList;
     private final SimpleDateFormat dateTime = new SimpleDateFormat("M月d日 HH:mm", Locale.CHINA);
     private final SimpleDateFormat clock = new SimpleDateFormat("HH:mm", Locale.CHINA);
@@ -72,6 +73,10 @@ final class BatteryPage extends LinearLayout {
         LinearLayout ch = head(chargeCard, CHARGED, ui.good, "最近一次充电");
         chargeBadge = ui.text("", 21, ui.good, false);
         ch.addView(chargeBadge, lp(WRAP, MATCH));
+        // 正在充电时的实时一行（拔枪后隐藏，本次结束会落到下面的最近一次充电）
+        chargeLive = ui.text("", 23, ui.brand, true);
+        chargeLive.setVisibility(GONE);
+        chargeCard.addView(chargeLive, lp(MATCH, 40));
         chargeEmpty = ui.text("插枪充电后自动记录起止时间、充入电量与续航变化", 22, ui.muted, false);
         chargeCard.addView(chargeEmpty, lp(MATCH, 46));
         chargeTitle = ui.text("", 26, ui.ink, false);
@@ -154,9 +159,22 @@ final class BatteryPage extends LinearLayout {
         }
 
         ChargeHistory ch = r.chargeLog;
+        ChargeHistory.Charge live = r.charging && ch != null
+                ? ch.live(System.currentTimeMillis(), r.soc, parse(r.available), parse(r.instrument)) : null;
+        if (live == null) {
+            chargeLive.setVisibility(GONE);
+        } else {
+            chargeLive.setVisibility(VISIBLE);
+            String span = live.socEnd > live.socStart
+                    ? String.format(Locale.US, "%d%% → %d%%（+%d%%）", Math.round(live.socStart),
+                            Math.round(live.socEnd), Math.round(live.socEnd - live.socStart))
+                    : String.format(Locale.US, "%d%%", Math.round(live.socEnd));
+            text(chargeLive, String.format(Locale.US, "正在充电中 · 开始 %s · %s · 已充 +%s kWh · 平均 %s kW",
+                    clock.format(new Date(live.start)), span, dec(live.bmsKwh()), dec(live.avgKw())));
+        }
         ChargeHistory.Charge c = ch == null ? null : ch.last();
         if (c == null) {
-            chargeEmpty.setVisibility(VISIBLE);
+            chargeEmpty.setVisibility(live == null ? VISIBLE : GONE);
             chargeTitle.setVisibility(GONE);
             chargeCompare.setVisibility(GONE);
             text(chargeBadge, "");

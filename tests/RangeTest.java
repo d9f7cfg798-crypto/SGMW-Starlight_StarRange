@@ -1283,6 +1283,34 @@ public class RangeTest {
         same(h.charges.last().bmsKwh(), 6.15);
         ok(h.health.size() == 1, "rebuilt charge also calibrates capacity");
 
+        // 停放基准抓到关机瞬间的 0 读数：休眠充电重建时退回 SOC 起点，不出现「0% → 56%」
+        RangeModel z = new RangeModel();
+        Sample p0 = measured(0, 0, 50, 10.25); p0.ratedKwh = 20.5; p0.instrumentKm = 70; p0.rawSoc = 0;
+        push(z, p0);
+        Sample p1 = measured(600, 0, 56, 11.5); p1.ratedKwh = 20.5; p1.instrumentKm = 79; p1.rawSoc = 56.2;
+        push(z, p1);
+        ok(z.charges.size() == 1, "sleep charge rebuilt with zero raw");
+        same(z.charges.last().socStart, 50);
+        ok(z.charges.last().socEnd > 55 && z.charges.last().socEnd < 57, "sleep charge keeps real end SOC");
+
+        // 充电中途服务重启（进行中的会话不持久化）：恢复后应立即补开新会话，而不是一直空着
+        RangeModel mid = new RangeModel();
+        Sample m0 = measured(0, 0, 40, 8.2); m0.ratedKwh = 20.5; m0.instrumentKm = 56;
+        push(mid, m0);
+        Sample m1 = measured(60, 0, 41, 8.4); m1.ratedKwh = 20.5; m1.instrumentKm = 57;
+        m1.chargeState = 1; m1.kw = -12; m1.rawSoc = 41;
+        push(mid, m1);
+        ok(mid.charges.active(), "mid-charge session open");
+        RangeModel restarted = restore(save(mid));
+        ok(restarted.charging, "charging state persisted");
+        Sample m2 = measured(120, 0, 42, 8.6); m2.ratedKwh = 20.5; m2.instrumentKm = 58;
+        m2.chargeState = 1; m2.kw = -12; m2.rawSoc = 42;
+        push(restarted, m2);
+        ok(restarted.charges.active(), "session reopened after restart mid-charge");
+        ChargeHistory.Charge live = restarted.charges.live(m2.time + 60000, 45, 9.2, 61);
+        ok(live != null && Math.abs(live.socStart - 42) < 1e-6, "live snapshot starts at restart SOC");
+        ok(live.avgKw() > 0, "live snapshot has average power");
+
         // ---- 燃油估算：先验 4.8 → HEV 实测学习 → 场景修正 ----
         RangeModel f = new RangeModel();
         Sample s0 = measured(0, 0, 60, 12.2);

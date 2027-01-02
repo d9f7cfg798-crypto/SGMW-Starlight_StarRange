@@ -138,6 +138,16 @@ final class ChargeHistory {
     }
 
     boolean active() { return open; }
+
+    /** 进行中的充电会话快照（用于界面显示「正在充电」）；没有进行中的会话返回 null。 */
+    Charge live(long now, double socNow, double availNow, double kmNow) {
+        if (!open) return null;
+        double intKwh = sampledCount > 0 ? beginInt : Double.NaN;
+        double peak = sampledCount > 0 ? beginPeak : Double.NaN;
+        return new Charge(beginTime, now, beginSoc, socNow, beginAvail, availNow, intKwh, peak,
+                beginKm, kmNow, Double.isFinite(peak) && peak > FAST_KW);
+    }
+
     int size() { return list.size(); }
     Charge last() { return list.isEmpty() ? null : list.get(list.size() - 1); }
 
