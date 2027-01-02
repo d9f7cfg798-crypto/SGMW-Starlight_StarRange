@@ -126,6 +126,9 @@ final class Journey {
     TripHistory trips;
     // 当前行程里的纯电 / HEV 里程与纯电净耗电、结束时仪表油耗（不落盘到 journey 文件）。
     private double evKm, evKwh, hevKm, lastFuel = Double.NaN;
+    // 行程池需要的附加采集：起止可用电量、油量累计消耗（按档位下降累加，忽略加油上跳）。
+    private double tripAvailStart = Double.NaN, tripAvailEnd = Double.NaN;
+    private double fuelLast = Double.NaN, fuelUsedPct;
     /** Power of heater, air conditioning and electronics, learned while standing still. */
     double auxKw = Double.NaN;
     private double cltcPerSoc = Double.NaN, chargeSoc = Double.NaN;
@@ -151,10 +154,17 @@ final class Journey {
 
     /** 熄火 / 主机休眠：把上一段行程整理成一条汇总交给 TripHistory，并清空本段统计。 */
     private void finishTrip() {
-        if (trips != null && trip.start != 0 && trip.km >= 1.0 && trip.end > trip.start)
-            trips.add(trip.start, trip.end, trip.km, evKm, evKwh, hevKm, lastFuel);
+        if (trips != null && trip.start != 0 && trip.km >= 1.0 && trip.end > trip.start) {
+            double fuelL = fuelUsedPct > 0 ? fuelUsedPct / 100.0 * FuelModel.TANK_L : Double.NaN;
+            trips.add(trip.start, trip.end, trip.km, evKm, evKwh, hevKm, lastFuel,
+                    TripHistory.monthOf(trip.start), trip.startSoc, trip.endSoc,
+                    tripAvailStart, tripAvailEnd, trip.aux, fuelL);
+        }
         evKm = evKwh = hevKm = 0;
         lastFuel = Double.NaN;
+        tripAvailStart = tripAvailEnd = Double.NaN;
+        fuelLast = Double.NaN;
+        fuelUsedPct = 0;
     }
 
     void record(Sample s, RangeModel m) {
@@ -188,9 +198,24 @@ final class Journey {
             trip.start = trip.end = s.time;
             trip.startSoc = trip.endSoc = soc;
             trip.startRange = range;
+            tripAvailStart = tripAvailEnd = Double.isFinite(m.availableKwh) ? m.availableKwh : Double.NaN;
+            fuelLast = s.fuelPct;
+            fuelUsedPct = 0;
             if (elapsed <= GAP_MS) add(trip, distance, net, back, hours, range, soc, true, s.time);
         } else if (trip.start != 0) {
             add(trip, distance, net, back, hours, range, soc, active || distance > 0, s.time);
+        }
+        if (trip.start != 0) {
+            if (Double.isFinite(m.availableKwh)) tripAvailEnd = m.availableKwh;
+            if (Double.isFinite(s.fuelPct)) {
+                if (Double.isFinite(fuelLast)) {
+                    double drop = fuelLast - s.fuelPct;
+                    // 油量约 2.3 个百分点一档：只累加 0.9~5 个点的下降（本趟耗油）；
+                    // 上跳（加油）或很小的抖动只更新基准，不算消耗。
+                    if (drop >= 0.9 && drop <= 5) fuelUsedPct += drop;
+                }
+                fuelLast = s.fuelPct;
+            }
         }
         if (trip.start != 0 && distance > 0) {
             if (hev) hevKm += distance;

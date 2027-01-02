@@ -178,15 +178,24 @@ final class RangeModel {
         if (Double.isFinite(prior) && longKm > 0) base = (priorKm * prior + longKm * longRate) / (priorKm + longKm);
         else if (longKm > 0) base = longRate;
         else base = prior;
-        // 分场景修正：同一场景（市区 / 混合 / 高速）已完成行程的纯电电耗足够时，
-        // 按场景里程最多拉到 35% 权重。没有行程记录时完全不参与，结果与旧版一致。
+        // 分场景修正：优先用「本场景 × 当前季节」的行程池均值（最多 1000 趟、180 天半衰期），
+        // 该季节样本不足时回退到全季节场景均值；按场景有效里程最多拉到 35% 权重。
+        // 没有任何带月份的行程（老数据/测试）时与旧版完全一致。
         int scene = scene();
         if (trips != null && scene >= 0) {
-            double scenario = trips.scenarioRate(scene);
+            int season = TripHistory.seasonOf(lastTime);
+            double scenario = season >= 0
+                    ? trips.scenarioRateSeason(scene, season, lastTime) : Double.NaN;
+            double km;
+            if (Double.isFinite(scenario)) km = trips.scenarioKmSeason(scene, season, lastTime);
+            else {
+                scenario = trips.scenarioRate(scene);
+                km = trips.scenarioKm(scene);
+            }
             if (Double.isFinite(scenario)) {
                 if (!Double.isFinite(base)) base = scenario;
                 else {
-                    double share = Math.min(0.35, trips.scenarioKm(scene) / 100.0);
+                    double share = Math.min(0.35, km / 100.0);
                     base += share * (clip(scenario, 0.7 * base, 1.4 * base) - base);
                 }
             }

@@ -1218,6 +1218,7 @@ public class RangeTest {
         near(live.last().hevKm, 15, 0.05, "hybrid km");
         near(live.last().rate(), 20, 0.1, "trip electric rate excludes HEV segment");
         ok(live.last().scene() == TripHistory.HIGHWAY, "25 km in 20 min is highway");
+        same(live.last().month, 12); // 2026-12-17 本地时间 12 月，落入冬季分层
     }
 
     private static void battery() throws Exception {
@@ -1416,11 +1417,68 @@ public class RangeTest {
         ok(er.fuelPercent == -1 && er.combPercent == -1 && er.evPercent >= 0, "纯电只有纯电百分比");
     }
 
+    private static void pool() throws Exception {
+        TripHistory h = new TripHistory();
+        long now = 1798880000000L; // 2027-01-02 附近
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.clear(); c.set(2026, java.util.Calendar.JANUARY, 15, 8, 0); long jan = c.getTimeInMillis();
+        c.clear(); c.set(2026, java.util.Calendar.APRIL, 15, 8, 0); long apr = c.getTimeInMillis();
+        c.clear(); c.set(2026, java.util.Calendar.JULY, 15, 8, 0); long jul = c.getTimeInMillis();
+        c.clear(); c.set(2026, java.util.Calendar.OCTOBER, 15, 8, 0); long oct = c.getTimeInMillis();
+        // 同场景：10 km / 20 min = 30 km/h 市区；各季电耗 18 / 16 / 20 / 15
+        h.add(jan, jan + 20 * 60000, 10, 10, 1.8, 0, Double.NaN, 1, 50, 48, 10.25, 9.8, 0.2, Double.NaN);
+        h.add(apr, apr + 20 * 60000, 10, 10, 1.6, 0, Double.NaN, 4, 60, 58, 12.3, 11.9, 0.1, 0.0);
+        h.add(jul, jul + 20 * 60000, 10, 10, 2.0, 0, Double.NaN, 7, 70, 68, 14.3, 13.8, 0.9, 0.0);
+        h.add(oct, oct + 20 * 60000, 10, 10, 1.5, 0, Double.NaN, 10, 80, 78, 16.4, 15.9, 0.1, 0.0);
+        same(h.scenarioRateSeason(TripHistory.CITY, TripHistory.WINTER, now), 18);
+        same(h.scenarioRateSeason(TripHistory.CITY, TripHistory.SPRING, now), 16);
+        same(h.scenarioRateSeason(TripHistory.CITY, TripHistory.SUMMER, now), 20);
+        same(h.scenarioRateSeason(TripHistory.CITY, TripHistory.AUTUMN, now), 15);
+        ok(Double.isNaN(h.scenarioRateSeason(TripHistory.HIGHWAY, TripHistory.WINTER, now)), "no highway seasonal data");
+        // 同一季节多条：新样本权重大（180 天半衰期）
+        c.clear(); c.set(2026, java.util.Calendar.DECEMBER, 20, 8, 0); long dec = c.getTimeInMillis();
+        h.add(dec, dec + 20 * 60000, 10, 10, 2.0, 0, Double.NaN, 12, 40, 38, 8.2, 7.8, 0.2, Double.NaN);
+        double wJan = TripHistory.decay(jan + 20 * 60000, now), wDec = TripHistory.decay(dec + 20 * 60000, now);
+        double expect = (18 * wJan + 20 * wDec) / (wJan + wDec);
+        ok(wDec > wJan, "newer trip weighs more");
+        ok(Math.abs(h.scenarioRateSeason(TripHistory.CITY, TripHistory.WINTER, now) - expect) < 1e-6,
+                "decay weighted winter rate");
+        ok(Math.abs(h.scenarioKmSeason(TripHistory.CITY, TripHistory.WINTER, now) - (10 * wJan + 10 * wDec)) < 1e-6,
+                "seasonal evidence km");
+        // 季节样本不足（<8 km 纯电）→ NaN，调用方回退全季节
+        TripHistory small = new TripHistory();
+        small.add(jan, jan + 20 * 60000, 5, 5, 0.9, 0, Double.NaN, 1, 50, 48, 10, 9.8, 0.1, Double.NaN);
+        ok(Double.isNaN(small.scenarioRateSeason(TripHistory.CITY, TripHistory.WINTER, now)), "season needs 8 km evidence");
+        ok(Double.isFinite(small.scenarioRate(TripHistory.CITY)), "fallback all-season works");
+        // v2 附加字段序列化往返
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        h.write(new DataOutputStream(bo));
+        TripHistory back = TripHistory.read(new DataInputStream(new ByteArrayInputStream(bo.toByteArray())));
+        ok(back.size() == 5 && back.last().month == 12 && Double.isNaN(back.last().fuelL)
+                && Math.abs(back.last().socStart - 40) < 1e-9 && Math.abs(back.last().availEnd - 7.8) < 1e-9,
+                "pool v2 round trip keeps extras");
+        // v1 旧文件仍可读（月份缺省 0，不参与季节分层）
+        ByteArrayOutputStream v1 = new ByteArrayOutputStream();
+        DataOutputStream o = new DataOutputStream(v1);
+        o.writeInt(0x53544801); o.writeInt(1); o.writeInt(1);
+        o.writeLong(jan); o.writeLong(jan + 20 * 60000);
+        o.writeDouble(10); o.writeDouble(10); o.writeDouble(1.8); o.writeDouble(0); o.writeDouble(3.4);
+        o.flush();
+        TripHistory old = TripHistory.read(new DataInputStream(new ByteArrayInputStream(v1.toByteArray())));
+        ok(old.size() == 1 && old.last().month == 0 && Math.abs(old.scenarioRate(TripHistory.CITY) - 18) < 1e-6,
+                "reads v1 trip history file");
+        // 1000 条滚动：只留最新 1000 趟
+        TripHistory ring = new TripHistory();
+        for (int i = 0; i < 1005; i++)
+            ring.add(jan + i * 1000L, jan + i * 1000L + 20 * 60000, 10, 10, 1.8, 0, Double.NaN);
+        ok(ring.size() == 1000 && Math.abs(ring.totalKm() - 10000) < 1e-6, "ring keeps latest 1000 trips");
+    }
+
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
-        fuel(); hev(); battery(); capsule();
+        fuel(); hev(); battery(); capsule(); pool();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));
