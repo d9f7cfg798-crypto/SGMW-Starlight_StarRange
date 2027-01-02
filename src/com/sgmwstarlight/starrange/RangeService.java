@@ -101,6 +101,20 @@ public final class RangeService extends Service {
             model.charges = store.loadCharges();
             model.health = store.loadHealth();
             model.fuel = store.loadFuel();
+            model.curve = store.loadCurve();
+            // 一次性清理：1/1、1/2 两条由关机全 0 帧误判的「休眠充电」记录，以及被它们污染的 SOH 样本。
+            if (!prefs.getBoolean("cleanZeroFrame20270102", false)) {
+                int removed = model.charges.dropBogus();
+                // 健康度样本：只保留最近一条真实完整充电开始之后的（本次 12:20 起的真实充电标定）；
+                // 更早的都是关机 0 帧带出来的脏样本。没有真实记录就整体清空，等下次充电重新标定。
+                long since = model.charges.lastCompleteStart();
+                int dropped;
+                if (since > 0) dropped = model.health.keepFrom(since);
+                else { dropped = model.health.size(); model.health.reset(); }
+                prefs.edit().putBoolean("cleanZeroFrame20270102", true).apply();
+                Log.i(TAG, "Dropped bogus sleep-charge records: " + removed + ", dirty SOH samples: " + dropped);
+                store.saveExtras(model.charges, model.health, model.fuel, model.curve);
+            }
             tripHistory = store.loadTripHistory();
             model.trips = tripHistory;
             journey = store.loadJourney();
@@ -142,7 +156,7 @@ public final class RangeService extends Service {
             boolean save = model.important || uptime - saved > 30000;
             if (save) {
                 store.save(model, journey, tripHistory);
-                store.saveExtras(model.charges, model.health, model.fuel);
+                store.saveExtras(model.charges, model.health, model.fuel, model.curve);
                 saved = uptime;
             }
             Reading next = new Reading(model);
@@ -316,7 +330,7 @@ public final class RangeService extends Service {
                 overlay.suppress();
                 worker.post(() -> {
                     store.save(model, journey, tripHistory);
-                    store.saveExtras(model.charges, model.health, model.fuel);
+                    store.saveExtras(model.charges, model.health, model.fuel, model.curve);
                 });
             } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) wallpaper.refresh();
             worker.post(() -> { nextSample = 0; tick.run(); });
@@ -356,7 +370,7 @@ public final class RangeService extends Service {
         wallpaper.close();
         worker.post(() -> {
             store.save(model, journey, tripHistory);
-            store.saveExtras(model.charges, model.health, model.fuel);
+            store.saveExtras(model.charges, model.health, model.fuel, model.curve);
             if (chargeLock != null && chargeLock.isHeld()) chargeLock.release();
             holdingCharge = false;
             car.close();

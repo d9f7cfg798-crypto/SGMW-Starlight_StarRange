@@ -26,6 +26,9 @@ final class RangeModel {
     ChargeHistory charges = new ChargeHistory();
     HealthEstimator health = new HealthEstimator();
     FuelModel fuel = new FuelModel();
+    ChargeCurve curve = new ChargeCurve();
+    // 最近一次采样的功率/电流/电压（充电实时页用）；无信号为 NaN。
+    double lastKw = Double.NaN, lastAmp = Double.NaN, lastVolt = Double.NaN;
     // 当前连续行驶段的里程与时长，只用来判定场景（市区 / 混合 / 高速）。
     private double sceneKm, sceneMs;
     long lastTime;
@@ -135,7 +138,7 @@ final class RangeModel {
     static final double PRIOR_KM = 50;
     // Share of the last 50 km in the blended rate once the window is full.
     static final double RECENT_SHARE = 0.5;
-    // Kilometres of driving over which the shown value closes a gap to its target.
+    // 低估时每行驶多少公里向上收敛；超估方向小幅落差立即跟随，大落差仍按以下每公里幅度收敛。
     private static final double CATCHUP_KM = 10, DOWN_PER_KM = 1.5, DOWN_LOW = 2.5;
 
     /**
@@ -281,6 +284,7 @@ final class RangeModel {
             // 不按这段混动里程扣减，所以不会出现“HEV 跑高速纯电续航不降反升”的假象。
             double weight = lastSoc == previousSoc ? 0.01 : clip(0.38 + (15 - lastSoc) / 20, 0.38, 1);
             estimate = Math.max(0, estimate + weight * (target - estimate));
+            capToInstrument();
             odoAtStep = lastOdo;
             return;
         }
@@ -300,14 +304,18 @@ final class RangeModel {
             next += weight * (target - next);
             if (lastSoc > previousSoc) next = Math.max(estimate, next);
         } else if (distance > 0 && (!measured || net > 0) && (measured || energyWeight() > 0)) {
-            // Adapt per kilometre, never per UI refresh or SOC percentage. An
-            // overestimate may fall up to 2.5 km per km driven (3.5 km at 20% or
-            // less); an underestimate may only slow the debit, so the value never
-            // rises while using energy.
-            double debit = estimate - next;
-            double down = (lastSoc <= 20 ? DOWN_LOW : DOWN_PER_KM) * distance;
-            double up = Math.min(0.5 * distance, 0.5 * Math.max(0, debit));
-            next += clip((target - next) * distance / CATCHUP_KM, -down, up);
+            // 超估（显示值高于模型目标）：小幅落差（正常滞后 ≤ max(6 km, 8%满电)）直接跟到目标，
+            // 不再按公里慢慢追；落差很大（升级/数据切换后的历史偏差）仍按 1.5~2.5 km/km 收敛，
+            // 避免行驶中突然跳一大截。低估方向限速向上，防止电耗噪声造成跳变。
+            double up = Math.min(0.5 * distance, 0.5 * Math.max(0, estimate - next));
+            if (target < next) {
+                double gap = next - target;
+                double snap = Math.max(6.0, 0.08 * full);
+                if (gap <= snap) next = target;
+                else next = Math.max(target, next - (lastSoc <= 20 ? DOWN_LOW : DOWN_PER_KM) * distance);
+            } else {
+                next += Math.min((target - next) * distance / CATCHUP_KM, up);
+            }
         }
         // Do not extrapolate a descent into hundreds of kilometres of new range.
         // The limit only stops increases: a higher blended rate lowers the
@@ -315,6 +323,12 @@ final class RangeModel {
         double upper = Math.min(full, target + Math.min(0.05 * full, 0.20 * target));
         if (next > upper) next = Math.max(upper, Math.min(next, estimate));
         estimate = Math.max(0, next);
+        capToInstrument();
+    }
+
+    /** 纯电预估不超过仪表表显纯电续航（车厂口径）；表显缺失（星星/星光无此信号）时不限制。 */
+    private void capToInstrument() {
+        if (Double.isFinite(instrumentKm) && instrumentKm > 0 && estimate > instrumentKm) estimate = instrumentKm;
     }
 
     double average() {
@@ -340,6 +354,9 @@ final class RangeModel {
     }
 
     private void parkedBaseline(Sample s) {
+        // 关机/断电瞬间 VHAL 会发一帧全 0（SOC 0、可用电量 0、续航 0）：不吃它做停车基准，
+        // 否则下次上电看到 SOC 从 0 涨上来，会误判成「休眠充电」并生成 0% 起步的假记录。
+        if (s.soc <= 0.05) return;
         parkedAt = s.time;
         parkedSoc = s.soc;
         parkedRaw = s.rawSoc;
@@ -370,19 +387,26 @@ final class RangeModel {
         if (c.socEnd >= 99) health.anchor(c.availEnd, c.socEnd, s.time, rated);
     }
 
-    // Recover a charge missed while the head unit slept. Require a sustained stationary
-    // interval and corroboration by both gauges when the high-resolution one is present.
+    // 休眠期间完成的充电：必须同时满足"大幅上升 + 时长够长 + BMS 可用电量同步增加"，
+    // 行驶中电量上升（HEV 发动机发电、下坡回收、BMS 校准）不再当充电；小波动也不再重建记录。
+    static final double SLEEP_CHARGE_SOC = 10;
+
     private boolean missedCharge(Sample s, double distance, long elapsed) {
         if (s.charging() || charging) return false;
-        if (distance > 0.08) {
-            return elapsed > 180000 && s.soc >= lastSoc + 5
-                    && (!Double.isFinite(s.rawSoc - lastRaw) || s.rawSoc > lastRaw + 3);
-        }
+        if (distance > 0.08) return false;
         if (s.gear != 10 && elapsed < 60000) return false;
+        if (!Double.isFinite(parkedSoc) || s.time <= parkedAt) return false;
         double rise = s.soc - parkedSoc;
-        double riseRaw = s.rawSoc - parkedRaw;
-        return s.time - parkedAt >= 30000 && rise >= 2
-                && (Double.isFinite(riseRaw) ? riseRaw >= 1.5 : rise >= 3);
+        if (!(rise >= SLEEP_CHARGE_SOC)) return false;
+        if (s.time - parkedAt < 300000) return false;
+        double riseRaw = Double.isFinite(parkedRaw) && Double.isFinite(s.rawSoc) ? s.rawSoc - parkedRaw : rise;
+        if (riseRaw < SLEEP_CHARGE_SOC - 2) return false;
+        if (Double.isFinite(parkedAvail) && Double.isFinite(s.availableKwh)) {
+            double rated = ratedFor(s);
+            double expect = rise / 100.0 * (Double.isFinite(rated) && rated > 0 ? rated : 20.0);
+            if (s.availableKwh - parkedAvail < 0.5 * expect) return false;
+        }
+        return true;
     }
 
     private void finishGap(boolean confirmed) {
@@ -433,6 +457,7 @@ final class RangeModel {
 
     boolean accept(Sample s) {
         if (!s.valid()) return false;
+
         Calendar now = Calendar.getInstance();
         now.setTimeInMillis(s.time);
         boolean first = lastTime == 0;
@@ -471,11 +496,15 @@ final class RangeModel {
             // 充电记录：active 进入/持续时记录，离开时收尾；inferred 是休眠期间完成的充电，凭停放基准重建。
             if (active) {
                 // 服务在充电中途重启时进行中的会话会丢：charging 已为 true 但 open 为 false，补一次 begin。
-                if (!charging || !charges.active())
+                if (!charging || !charges.active()) {
                     charges.begin(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+                    if (!curve.isOpen()) curve.reset(s.time);
+                }
                 charges.extend(s.time, socOf(s), s.availableKwh, s.instrumentKm, s.kw);
+                curve.append(s.time, socOf(s), s.kw, s.currentA, s.voltageV);
             } else if (charging) {
                 endCharging(s);
+                curve.finish(s.time);
             } else if (inferred) {
                 // 停放基准可能抓到关机瞬间的 0 读数：起始 SOC 不合法就退回停放 SOC，避免出现「0% → 56%」。
                 double startRaw = Double.isFinite(parkedRaw) && parkedRaw > 0 ? parkedRaw : parkedSoc;
@@ -504,7 +533,8 @@ final class RangeModel {
         } else {
             sinceKm += distance;
             if (!first) net = consume(s, distance, elapsed, monthShare);
-            if (distance > 0 || s.gear != 10 || s.soc < parkedSoc || s.time < parkedAt) parkedBaseline(s);
+            if (distance > 0 || s.gear != 10 || s.soc < parkedSoc || s.time < parkedAt
+                    || !Double.isFinite(parkedSoc)) parkedBaseline(s);
         }
         boolean ended = !active && (charging || completed || inferred);
         charging = active;
@@ -526,6 +556,9 @@ final class RangeModel {
             else pendingDebit = 0; // the SOC step is already a new reference
         }
         lastPower = active ? Double.NaN : s.kw;
+        lastKw = s.kw;
+        lastAmp = s.currentA;
+        lastVolt = s.voltageV;
         lastOut = s.discharge;
         lastIn = s.recovery;
         factoryAvg = s.factoryAvg;

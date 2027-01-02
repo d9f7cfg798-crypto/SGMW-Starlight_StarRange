@@ -32,6 +32,20 @@ final class HealthEstimator {
     // 放电段高水位（不持久化；重启后重新起算）
     private double highSoc = Double.NaN, highAvail = Double.NaN;
 
+    /** 删除早于 since 的样本（清理由关机 0 帧产生的脏标定，保留真实充电之后的标定）。 */
+    int keepFrom(long since) {
+        int before = samples.size();
+        samples.removeIf(sample -> sample.time < since);
+        return before - samples.size();
+    }
+
+    /** 一键作废全部样本（清理由关机 0 帧产生的脏标定后重新积累）。 */
+    void reset() {
+        samples.clear();
+        highSoc = Double.NaN;
+        highAvail = Double.NaN;
+    }
+
     /** A：充到 99% 以上时，可用电量 ÷ SOC。 */
     void anchor(double availKwh, double soc, long time, double rated) {
         if (!(soc >= 99) || !Double.isFinite(availKwh) || availKwh <= 0) return;

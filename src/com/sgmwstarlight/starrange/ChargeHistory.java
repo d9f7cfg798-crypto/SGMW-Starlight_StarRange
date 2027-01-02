@@ -137,6 +137,13 @@ final class ChargeHistory {
         while (list.size() > MAX) list.remove(0);
     }
 
+    /** 最近一条完整记录的开始时间；没有完整记录返回 -1。 */
+    long lastCompleteStart() {
+        long latest = -1;
+        for (Charge c : list) if (c.complete() && c.start > latest) latest = c.start;
+        return latest;
+    }
+
     boolean active() { return open; }
 
     /** 进行中的充电会话快照（用于界面显示「正在充电」）；没有进行中的会话返回 null。 */
@@ -158,6 +165,24 @@ final class ChargeHistory {
         double sum = 0;
         for (Charge c : list) if (Double.isFinite(c.bmsKwh())) sum += c.bmsKwh();
         return sum;
+    }
+
+    /**
+     * 删除历史误判记录：休眠重建（无开始时间）且起点为脏 0（SOC 0 或可用电量 0）。
+     * 2027-01-01/02 两条由关机全 0 帧触发的假记录即属此类，升级后清理一次。
+     */
+    int dropBogus() {
+        int before = list.size();
+        List<Charge> keep = new ArrayList<>();
+        for (Charge c : list) {
+            boolean bogus = !c.complete() && (!(c.socStart > 0.5) || !(c.availStart > 0.05));
+            if (!bogus) keep.add(c);
+        }
+        if (keep.size() != before) {
+            list.clear();
+            list.addAll(keep);
+        }
+        return before - list.size();
     }
 
     void write(DataOutput out) throws IOException {

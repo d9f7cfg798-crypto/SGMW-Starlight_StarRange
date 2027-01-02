@@ -91,7 +91,10 @@ final class VehicleReader {
         // 星光要求这两个有效位都为 0 才采信电流/电压；享境若没有这两个属性（-1），
         // 也允许读功率，只要明确读到 1（无效）才不读。
         if (state(557842445, 1) != 1 && state(557842447, 1) != 1) {
-            s.kw = read(559939598, -900, 900) * read(559939600, 100, 600) / 1000;
+            double current = read(559939598, -900, 900), voltage = read(559939600, 100, 600);
+            s.currentA = current;
+            s.voltageV = voltage;
+            s.kw = current * voltage / 1000;
         }
         // VEHICLE_SPEED_AVERAGE_DRIVEN_ABS, the only live speed on this car.
         if (s.gear > 0 && s.gear != 10) s.speed = read(559940320, 0, 400);

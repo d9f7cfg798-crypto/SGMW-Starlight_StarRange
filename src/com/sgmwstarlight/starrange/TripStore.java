@@ -19,7 +19,7 @@ import java.io.IOException;
  */
 final class TripStore {
     private interface Body { void write(DataOutputStream out) throws IOException; }
-    private final AtomicFile file, journeys, tripLog, chargeLog, healthLog, fuelLog;
+    private final AtomicFile file, journeys, tripLog, chargeLog, healthLog, fuelLog, curveLog;
     TripStore(Context c) {
         file = new AtomicFile(new File(c.getFilesDir(), "trips.bin"));
         journeys = new AtomicFile(new File(c.getFilesDir(), "journey.bin"));
@@ -27,6 +27,7 @@ final class TripStore {
         chargeLog = new AtomicFile(new File(c.getFilesDir(), "charge_history.bin"));
         healthLog = new AtomicFile(new File(c.getFilesDir(), "health_history.bin"));
         fuelLog = new AtomicFile(new File(c.getFilesDir(), "fuel_history.bin"));
+        curveLog = new AtomicFile(new File(c.getFilesDir(), "charge_curve.bin"));
     }
 
     /** 充电记录：文件缺失或损坏时从空表开始，不影响其它统计。 */
@@ -65,10 +66,22 @@ final class TripStore {
         }
     }
 
-    void saveExtras(ChargeHistory charges, HealthEstimator health, FuelModel fuel) {
+    ChargeCurve loadCurve() {
+        try (DataInputStream input = new DataInputStream(new BufferedInputStream(curveLog.openRead()))) {
+            return ChargeCurve.read(input);
+        } catch (FileNotFoundException first) {
+            return new ChargeCurve();
+        } catch (IOException e) {
+            Log.w("StarRange", "Cannot restore charge curve", e);
+            return new ChargeCurve();
+        }
+    }
+
+    void saveExtras(ChargeHistory charges, HealthEstimator health, FuelModel fuel, ChargeCurve curve) {
         if (charges != null) write(chargeLog, charges::write);
         if (health != null) write(healthLog, health::write);
         if (fuel != null) write(fuelLog, fuel::write);
+        if (curve != null) write(curveLog, curve::write);
     }
 
     /** 最近 30 条已完成行程的汇总；文件缺失或损坏时从空表开始，不影响其它统计。 */

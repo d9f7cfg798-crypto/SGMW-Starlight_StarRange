@@ -693,10 +693,18 @@ public class RangeTest {
             x.gear=y.gear=12; x.kw=y.kw=12; y.instrumentKm=120;
             push(car,x); push(after,y);
             if(i==1||i==600) {
-                same(after.rate(),car.rate()); same(after.fullKm(),car.fullKm()); same(after.remainingKm(),car.remainingKm());
+                same(after.rate(),car.rate()); same(after.fullKm(),car.fullKm());
+                // 表显异常偏低时只压显示上限，不改变电耗/满电模型
+                ok(after.remainingKm()<=120.0001 && after.remainingKm()<=car.remainingKm()+1e-6,"cluster range caps display only");
             }
         }
         same(after.initialKm,0.75*12000/87);
+        // 纯电预估不超过仪表表显（表显更低时以表显为上限）
+        RangeModel capped=new RangeModel();
+        push(capped,hybrid(0,0,59,81,12.1,20.5));
+        setEstimate(capped,90);
+        push(capped,hybrid(60,0,59,81,12.1,20.5));
+        ok(capped.remainingKm()<=81.0001 && capped.remainingKm()>=80.99,"estimate capped by cluster range");
         System.out.printf("Hybrid 81 km CLTC at 59%%: v0.1.0 showed 224 km, now %.1f km%n",0.75*81);
     }
 
@@ -778,7 +786,7 @@ public class RangeTest {
         }
         // 13 km too high closes by a tenth per km driven, here not limited by the cap.
         double gap=low.remainingKm()-low.energyKm();
-        ok(gap>0 && gap<(45-target)*0.65,"low SOC overestimate shrinks quickly");
+        ok(Math.abs(gap)<0.6 && low.remainingKm()<target,"low SOC overestimate closes onto the target");
         System.out.printf("Winter car: the old model showed 302.5 km, now %.1f km (full %.1f km, %.2f kWh/100km)%n",
                 car.energyKm(),car.fullKm(),car.rate());
     }
@@ -1283,15 +1291,24 @@ public class RangeTest {
         same(h.charges.last().bmsKwh(), 6.15);
         ok(h.health.size() == 1, "rebuilt charge also calibrates capacity");
 
-        // 停放基准抓到关机瞬间的 0 读数：休眠充电重建时退回 SOC 起点，不出现「0% → 56%」
+        // 小幅上升（如 50→56%）不再重建充电记录；关机 0 帧也不会污染停车基准
         RangeModel z = new RangeModel();
         Sample p0 = measured(0, 0, 50, 10.25); p0.ratedKwh = 20.5; p0.instrumentKm = 70; p0.rawSoc = 0;
         push(z, p0);
         Sample p1 = measured(600, 0, 56, 11.5); p1.ratedKwh = 20.5; p1.instrumentKm = 79; p1.rawSoc = 56.2;
         push(z, p1);
-        ok(z.charges.size() == 1, "sleep charge rebuilt with zero raw");
-        same(z.charges.last().socStart, 50);
-        ok(z.charges.last().socEnd > 55 && z.charges.last().socEnd < 57, "sleep charge keeps real end SOC");
+        ok(z.charges.size() == 0, "small rise while parked is not recorded as a charge");
+        RangeModel zf = new RangeModel();
+        Sample g0 = measured(0, 0, 57.8, 11.6); g0.ratedKwh = 20.5; g0.instrumentKm = 81; push(zf, g0);
+        Sample g1 = measured(60, 0, 0, 0); g1.ratedKwh = 20.5; g1.instrumentKm = 0; g1.rawSoc = 0; push(zf, g1);
+        Sample g2 = measured(120, 0, 58, 11.7); g2.ratedKwh = 20.5; g2.instrumentKm = 82; g2.rawSoc = 58.1; push(zf, g2);
+        ok(zf.charges.size() == 0, "shutdown zero frame does not fake a sleep charge");
+        // 行驶中电量上升（HEV 发电/回收/校准）不再当休眠充电
+        RangeModel drv = new RangeModel();
+        Sample d0 = measured(0, 0, 30, 6.0); d0.ratedKwh = 20.5; d0.instrumentKm = 42; push(drv, d0);
+        Sample d1 = measured(600, 20, 40, 8.2); d1.ratedKwh = 20.5; d1.instrumentKm = 56; d1.gear = 12;
+        d1.engineRun = 1; d1.engineRpm = 1500; push(drv, d1);
+        ok(drv.charges.size() == 0 && drv.sinceKm > 19.9, "SOC rise while driving is not a charge");
 
         // 充电中途服务重启（进行中的会话不持久化）：恢复后应立即补开新会话，而不是一直空着
         RangeModel mid = new RangeModel();
@@ -1310,6 +1327,13 @@ public class RangeTest {
         ChargeHistory.Charge live = restarted.charges.live(m2.time + 60000, 45, 9.2, 61);
         ok(live != null && Math.abs(live.socStart - 42) < 1e-6, "live snapshot starts at restart SOC");
         ok(live.avgKw() > 0, "live snapshot has average power");
+        // 充电曲线：重启后重新开曲线并记下采样；序列化往返
+        ChargeCurve.Snap cs = restarted.curve.snap();
+        ok(cs.n == 1 && Math.abs(cs.soc[0] - 42) < 0.2 && cs.open, "curve restarted with first point");
+        ByteArrayOutputStream cb = new ByteArrayOutputStream();
+        restarted.curve.write(new DataOutputStream(cb));
+        ChargeCurve backCurve = ChargeCurve.read(new DataInputStream(new ByteArrayInputStream(cb.toByteArray())));
+        ok(backCurve.snap().n == 1 && Math.abs(backCurve.snap().kw[0] + 12) < 0.01, "curve round trip");
 
         // ---- 燃油估算：先验 4.8 → HEV 实测学习 → 场景修正 ----
         RangeModel f = new RangeModel();

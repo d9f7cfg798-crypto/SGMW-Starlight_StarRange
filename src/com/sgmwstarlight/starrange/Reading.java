@@ -14,6 +14,9 @@ final class Reading {
     final ChargeHistory chargeLog;
     final HealthEstimator healthLog;
     final FuelModel fuelLog;
+    final ChargeCurve curve;
+    // 充电实时页的当前读数（功率取绝对值、电流取绝对值显示，原符号在电池页说明）。
+    final String chargePower, chargeCurrent, chargeVoltage;
     final boolean hybrid;
     final int soc;
     final boolean charging;
@@ -56,6 +59,10 @@ final class Reading {
         chargeLog = m == null ? null : m.charges;
         healthLog = m == null ? null : m.health;
         fuelLog = m == null ? null : m.fuel;
+        curve = m == null ? null : m.curve;
+        chargePower = m == null || !Double.isFinite(m.lastKw) ? "—" : decimal(Math.abs(m.lastKw));
+        chargeCurrent = m == null || !Double.isFinite(m.lastAmp) ? "—" : decimal(Math.abs(m.lastAmp));
+        chargeVoltage = m == null || !Double.isFinite(m.lastVolt) ? "—" : decimal(m.lastVolt);
         hybrid = m != null && (Double.isFinite(m.fuelAvg) || Double.isFinite(m.fuelKm) || Double.isFinite(m.fuelPct));
         double ev = m == null ? Double.NaN : m.remainingKm();
         double oil = Double.isFinite(est) ? est : m == null ? Double.NaN : m.fuelKm;
@@ -93,6 +100,8 @@ final class Reading {
                 && fuelEst.equals(other.fuelEst) && soh.equals(other.soh)
                 && remaining.equals(other.remaining)
                 && combined.equals(other.combined)
+                && chargePower.equals(other.chargePower) && chargeCurrent.equals(other.chargeCurrent)
+                && chargeVoltage.equals(other.chargeVoltage)
                 && evPercent == other.evPercent && fuelPercent == other.fuelPercent && combPercent == other.combPercent
                 && avg.equals(other.avg) && today.equals(other.today) && since.equals(other.since)
                 && instrument.equals(other.instrument);

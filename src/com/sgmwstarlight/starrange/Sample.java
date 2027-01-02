@@ -4,6 +4,8 @@ final class Sample {
     // All distances in km, power in kW (+ discharge), counters in kWh, SOC in percent.
     long time;
     double odo, soc, rawSoc = Double.NaN, kw = Double.NaN;
+    // 充电实时页用的原始电池电流（A，负=充电）与电压（V）；kw = 电流×电压÷1000。缺失为 NaN。
+    double currentA = Double.NaN, voltageV = Double.NaN;
     double discharge = Double.NaN, recovery = Double.NaN, factoryAvg = Double.NaN;
     double speed = Double.NaN; // km/h, only read outside P
     double instrumentKm = Double.NaN, availableKwh = Double.NaN, ratedKwh = Double.NaN;
