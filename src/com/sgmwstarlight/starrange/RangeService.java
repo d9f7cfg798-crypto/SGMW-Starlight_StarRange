@@ -117,6 +117,7 @@ public final class RangeService extends Service {
             }
             tripHistory = store.loadTripHistory();
             model.trips = tripHistory;
+            model.fuel.trips = tripHistory;
             journey = store.loadJourney();
             journey.trips = tripHistory;
             AutoGrant.cleanUp();
@@ -206,7 +207,8 @@ public final class RangeService extends Service {
         TripHistory.Trip last = tripHistory.last();
         return String.format(Locale.US,
                 "\n    tripHist n=%d lastKm=%.1f lastMin=%.0f lastSpeed=%.0f lastRate=%.2f lastHevKm=%.1f lastFuel=%.2f" +
-                " sceneKm=%.1f/%.1f/%.1f sceneRate=%.2f/%.2f/%.2f",
+                " sceneKm=%.1f/%.1f/%.1f sceneRate=%.2f/%.2f/%.2f predEv=%.2f predFuel=%.2f" +
+                "\n    pool km=%.1f hevKm=%.1f fuelAll=%.2f fuelScene=%.2f evErr=%.1f(%d) fuelErr=%.1f(%d) sohN=%d sohTrip=%d",
                 tripHistory.size(), last == null ? Double.NaN : last.km,
                 last == null ? Double.NaN : (last.end - last.start) / 60000.0,
                 last == null ? Double.NaN : last.speed(), last == null ? Double.NaN : last.rate(),
@@ -214,7 +216,15 @@ public final class RangeService extends Service {
                 tripHistory.scenarioKm(TripHistory.CITY), tripHistory.scenarioKm(TripHistory.MIXED),
                 tripHistory.scenarioKm(TripHistory.HIGHWAY),
                 tripHistory.scenarioRate(TripHistory.CITY), tripHistory.scenarioRate(TripHistory.MIXED),
-                tripHistory.scenarioRate(TripHistory.HIGHWAY));
+                tripHistory.scenarioRate(TripHistory.HIGHWAY),
+                last == null ? Double.NaN : last.predEvRate, last == null ? Double.NaN : last.predFuelRate,
+                tripHistory.totalKm(), tripHistory.hevKmAll(model.lastTime),
+                tripHistory.fuelRateAll(model.lastTime), tripHistory.fuelRateScene(0, model.lastTime),
+                model.trips == null ? Double.NaN : tripHistory.evError(model.lastTime),
+                tripHistory.evErrorCount(),
+                model.trips == null ? Double.NaN : tripHistory.fuelError(model.lastTime),
+                tripHistory.fuelErrorCount(),
+                model.health.size(), model.health.countOfKind(3));
     }
 
     /** 充电记录摘要。 */

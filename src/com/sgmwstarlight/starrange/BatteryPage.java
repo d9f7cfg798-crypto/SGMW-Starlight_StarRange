@@ -15,6 +15,7 @@ final class BatteryPage extends LinearLayout {
     private final TextView sohValue, sohNote, capNote;
     private final LinearLayout fuelCard;
     private final TextView fuelValue, fuelNote, fuelScene;
+    private final TextView poolNote;
     private final TextView chargeBadge, chargeEmpty, chargeTitle, chargeCompare;
     private final TextView chargeLive;
     private final TextView historyHead, historyList;
@@ -66,7 +67,12 @@ final class BatteryPage extends LinearLayout {
         fuelCard.addView(fuelScene, lp(MATCH, 32));
         topRow.addView(fuelCard, weighted(0, WRAP, 1));
         content.addView(topRow, lp(MATCH, WRAP));
-        ui.gap(content, 1, 16);
+        ui.gap(content, 1, 10);
+        // 学习置信度与误差回执（行程池 1000 趟）：一行说明现在学了多少、预测准不准。
+        poolNote = ui.text("", 20, ui.muted, false);
+        poolNote.setPadding(6, 0, 6, 0);
+        content.addView(poolNote, lp(MATCH, 30));
+        ui.gap(content, 1, 10);
 
         // ---- 最近一次充电 ----
         LinearLayout chargeCard = card();
@@ -140,7 +146,8 @@ final class BatteryPage extends LinearLayout {
             double soh = he.soh(parse(r.rated));
             sohValue.setTextColor(soh >= 90 ? ui.good : soh >= 80 ? ui.above : 0xffe9373e);
             text(sohNote, String.format(Locale.US, "满电可用 %s / 额定 %s kWh", dec(he.capacity()), r.rated));
-            text(capNote, "样本 " + he.size() + " 次 · 最近标定 " + day.format(new Date(he.latest())));
+            text(capNote, "样本 " + he.size() + " 次" + seasons(he) + " · 最近标定 "
+                    + day.format(new Date(he.latest())));
         }
 
         FuelModel fm = r.fuelLog;
@@ -157,6 +164,12 @@ final class BatteryPage extends LinearLayout {
                     dec(fm.totalHevKm()), fm.samples(), scene(fm, TripHistory.CITY), scene(fm, TripHistory.MIXED),
                     scene(fm, TripHistory.HIGHWAY)));
         }
+
+        // 学习置信度：行程池趟数/里程 + 纯电/燃油误差回执（没有样本显示「学习中」）
+        String evReceipt = "—".equals(r.evError) ? "待积累" : r.evError;
+        String fuelReceipt = "—".equals(r.fuelError) ? "待积累" : r.fuelError;
+        text(poolNote, String.format(Locale.US, "已学习 %d 趟 · %s km · 纯电误差 %s · 燃油误差 %s",
+                r.learnedTrips, r.learnedPoolKm, evReceipt, fuelReceipt));
 
         ChargeHistory ch = r.chargeLog;
         ChargeHistory.Charge live = r.charging && ch != null
@@ -216,6 +229,20 @@ final class BatteryPage extends LinearLayout {
             if (ch.size() > rows) s.append("\n仅显示最近 ").append(rows).append(" 次");
             text(historyList, s.toString());
         }
+    }
+
+    /** 样本覆盖的季节（用月份推导；没有车外温度信号）：如「（冬/春）」。 */
+    private static String seasons(HealthEstimator he) {
+        int mask = he.seasonMask();
+        if (mask == 0) return "";
+        String[] names = {"春", "夏", "秋", "冬"};
+        StringBuilder b = new StringBuilder("（");
+        for (int i = 0; i < 4; i++) {
+            if ((mask & (1 << i)) == 0) continue;
+            if (b.length() > 1) b.append('/');
+            b.append(names[i]);
+        }
+        return b.append('）').toString();
     }
 
     private static String scene(FuelModel fm, int scene) {

@@ -129,6 +129,8 @@ final class Journey {
     // 行程池需要的附加采集：起止可用电量、油量累计消耗（按档位下降累加，忽略加油上跳）。
     private double tripAvailStart = Double.NaN, tripAvailEnd = Double.NaN;
     private double fuelLast = Double.NaN, fuelUsedPct;
+    // 出发时模型给出的预测电耗 / 油耗（写进行程池做误差回执）。
+    private double tripPredEv = Double.NaN, tripPredFuel = Double.NaN;
     /** Power of heater, air conditioning and electronics, learned while standing still. */
     double auxKw = Double.NaN;
     private double cltcPerSoc = Double.NaN, chargeSoc = Double.NaN;
@@ -158,13 +160,14 @@ final class Journey {
             double fuelL = fuelUsedPct > 0 ? fuelUsedPct / 100.0 * FuelModel.TANK_L : Double.NaN;
             trips.add(trip.start, trip.end, trip.km, evKm, evKwh, hevKm, lastFuel,
                     TripHistory.monthOf(trip.start), trip.startSoc, trip.endSoc,
-                    tripAvailStart, tripAvailEnd, trip.aux, fuelL);
+                    tripAvailStart, tripAvailEnd, trip.aux, fuelL, tripPredEv, tripPredFuel);
         }
         evKm = evKwh = hevKm = 0;
         lastFuel = Double.NaN;
         tripAvailStart = tripAvailEnd = Double.NaN;
         fuelLast = Double.NaN;
         fuelUsedPct = 0;
+        tripPredEv = tripPredFuel = Double.NaN;
     }
 
     void record(Sample s, RangeModel m) {
@@ -201,6 +204,8 @@ final class Journey {
             tripAvailStart = tripAvailEnd = Double.isFinite(m.availableKwh) ? m.availableKwh : Double.NaN;
             fuelLast = s.fuelPct;
             fuelUsedPct = 0;
+            tripPredEv = m.rate();
+            tripPredFuel = m.fuel.rate();
             if (elapsed <= GAP_MS) add(trip, distance, net, back, hours, range, soc, true, s.time);
         } else if (trip.start != 0) {
             add(trip, distance, net, back, hours, range, soc, active || distance > 0, s.time);

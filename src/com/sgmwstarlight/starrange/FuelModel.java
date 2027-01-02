@@ -22,6 +22,9 @@ final class FuelModel {
     static final double PRIOR_KM = 50, WINDOW_KM = 1000, SCENE_MIN_KM = 15;
     private static final int SCENES = 3;
 
+    // 1000 趟行程池（RangeService 注入）：每趟自带的耗油 L + HEV 里程按场景×季节学习。
+    // 为 null 时（单测/未启用）只用实时学习与先验，结果与旧版一致。
+    TripHistory trips;
     private double pct = Double.NaN;
     private double anchorPct = Double.NaN;
     private double hevKm, totalHevKm;
@@ -107,15 +110,37 @@ final class FuelModel {
         return 100.0 * sceneL[scene] / sceneKm[scene];
     }
 
-    /** 用于预估燃油续航的油耗：先验 4.8 随实测里程衰减，再按当前场景最多拉 35% 权重。 */
+    /**
+     * 用于预估燃油续航的油耗：先验 4.8 随实测里程衰减；行程池（1000 趟）里的累计耗油
+     * 相当于「两次加油之间」的长段锚点，按 HEV 里程再拉一档；最后按当前场景×季节最多拉 35%。
+     */
     double rate() {
         double base = PRIOR, longRate = learnedRate();
         if (Double.isFinite(longRate)) base = (PRIOR_KM * PRIOR + longKm * longRate) / (PRIOR_KM + longKm);
+        if (trips != null) {
+            double poolRate = trips.fuelRateAll(lastTime), poolKm = trips.hevKmAll(lastTime);
+            if (Double.isFinite(poolRate) && poolKm > 0) {
+                double w = Math.min(poolKm, 400);
+                base = (base * PRIOR_KM + poolRate * w) / (PRIOR_KM + w);
+            }
+        }
         int scene = currentScene();
         if (scene >= 0) {
-            double sr = sceneRate(scene);
+            double sr = Double.NaN, km = 0;
+            if (trips != null) {
+                int season = TripHistory.seasonOf(lastTime);
+                if (season >= 0) {
+                    sr = trips.fuelRateSeason(scene, season, lastTime);
+                    if (Double.isFinite(sr)) km = trips.fuelKmSeason(scene, season, lastTime);
+                }
+                if (!Double.isFinite(sr)) {
+                    sr = trips.fuelRateScene(scene, lastTime);
+                    km = trips.fuelKmScene(scene, lastTime);
+                }
+            }
+            if (!Double.isFinite(sr)) { sr = sceneRate(scene); km = sceneKm[scene]; }
             if (Double.isFinite(sr)) {
-                double share = Math.min(0.35, sceneKm[scene] / 100.0);
+                double share = Math.min(0.35, km / 100.0);
                 double clipped = Math.max(0.7 * base, Math.min(1.4 * base, sr));
                 base += share * (clipped - base);
             }

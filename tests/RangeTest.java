@@ -1474,11 +1474,123 @@ public class RangeTest {
         ok(ring.size() == 1000 && Math.abs(ring.totalKm() - 10000) < 1e-6, "ring keeps latest 1000 trips");
     }
 
+    private static void poolLearning() throws Exception {
+        long now = 1798880000000L; // 2027-01-02 附近
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.clear(); c.set(2026, java.util.Calendar.JANUARY, 15, 8, 0); long jan = c.getTimeInMillis();
+        c.clear(); c.set(2026, java.util.Calendar.APRIL, 15, 8, 0); long apr = c.getTimeInMillis();
+        c.clear(); c.set(2026, java.util.Calendar.DECEMBER, 20, 8, 0); long dec = c.getTimeInMillis();
+        long janEnd = jan + 40 * 60000, aprEnd = apr + 30 * 60000, decEnd = dec + 40 * 60000;
+
+        // ---- P3 燃油池化：每趟 fuelL + HEV 里程，按场景×季节 × 时间衰减加权 ----
+        TripHistory h = new TripHistory();
+        // 冬季市区 HEV：两趟各 20 km、耗油 1.0 / 1.2 L（5.0 / 6.0 L/100km）
+        h.add(jan, janEnd, 20, 0, Double.NaN, 20, 3.4, 1, 50, 50, 10, 10, 0.1, 1.0, 15.0, 4.8);
+        h.add(dec, decEnd, 20, 0, Double.NaN, 20, 3.4, 12, 45, 45, 9, 9, 0.1, 1.2, 15.0, 4.8);
+        double wJan = TripHistory.decay(janEnd, now), wDec = TripHistory.decay(decEnd, now);
+        ok(wDec > wJan, "newer fuel trip weighs more");
+        double expectFuel = 100 * (1.0 * wJan + 1.2 * wDec) / (20 * (wJan + wDec));
+        ok(Math.abs(h.fuelRateSeason(TripHistory.CITY, TripHistory.WINTER, now) - expectFuel) < 1e-6,
+                "fuel rate season weighted by hev km and decay");
+        same(h.fuelRateSeason(TripHistory.CITY, TripHistory.WINTER, now),
+                h.fuelRateScene(TripHistory.CITY, now)); // only winter data equals all-season scene
+        ok(Math.abs(h.fuelKmSeason(TripHistory.CITY, TripHistory.WINTER, now) - 20 * (wJan + wDec)) < 1e-6,
+                "fuel seasonal evidence km");
+        ok(Double.isNaN(h.fuelRateSeason(TripHistory.HIGHWAY, TripHistory.WINTER, now)), "no highway fuel data");
+        // 样本不足（单趟 HEV 5 km < 8）不算；整格累计 < 12 km 不出值
+        TripHistory tiny = new TripHistory();
+        tiny.add(jan, janEnd, 5, 0, Double.NaN, 5, 3.4, 1, 50, 50, 10, 10, 0.1, 0.4, Double.NaN, Double.NaN);
+        ok(Double.isNaN(tiny.last().fuelRate()), "trip under 8 HEV km is not a fuel sample");
+        ok(Double.isNaN(tiny.fuelRateAll(now)), "pool needs 12 HEV km evidence");
+        // 短途快充场景 HEv 0 -> rate NaN，不影响纯电池
+        ok(Double.isNaN(h.last().fuelRate()) == false && h.last().fuelRate() == 6.0, "trip fuel rate 6.0");
+
+        // FuelModel 接入行程池：先验与池均值按 HEV 里程加权（上限 400 km）
+        FuelModel fm = new FuelModel();
+        fm.trips = h;
+        double poolRate = h.fuelRateAll(0); // now=0 → 不衰减，按 HEV 里程加权 = (1.0+1.2)/40*100 = 5.5
+        near(poolRate, 5.5, 1e-6, "pool all-season rate");
+        double expectBase = (4.8 * 50 + poolRate * 40) / (50 + 40);
+        near(fm.rate(), expectBase, 1e-6, "pool blends with prior by HEV km");
+
+        // ---- P4 SOH 行程放电段 ----
+        HealthEstimator he = new HealthEstimator();
+        he.tripSegment(80, 16.4, 55, 11.35, now, 20.5, 12); // ΔSOC 25，ΔkWh 5.05 → 20.2 kWh
+        ok(he.size() == 1 && he.countOfKind(3) == 1, "trip discharge segment sample");
+        near(he.capacity(), 20.2, 1e-6, "capacity from trip segment");
+        near(he.soh(20.5), 100 * 20.2 / 20.5, 1e-6, "SOH from trip segment");
+        he.tripSegment(80, 16.4, 55, 11.35, now, 20.5, 8); // 里程 8 < 10 不收
+        he.tripSegment(80, 16.4, 60, 12.3, now, 20.5, 20); // ΔSOC 20 < 25 不收
+        ok(he.size() == 1, "trip segment filters short km and small drop");
+        // 权重 ×0.8：满充锚点权重大，加权中位数取锚点
+        HealthEstimator mix = new HealthEstimator();
+        mix.anchor(20.3, 99.5, now, 20.5);              // 20.402，权重 99.5
+        mix.tripSegment(80, 16.4, 55, 11.35, now + 1, 20.5, 20); // 20.2，权重 25×0.8=20
+        near(mix.capacity(), 20.402, 1e-3, "full anchor outweighs trip segment");
+        // 季节覆盖（月份推导）
+        ok(mix.seasonMask() == (1 << TripHistory.WINTER), "season mask from sample time");
+        // 含 kind=3 的序列化往返
+        ByteArrayOutputStream hb = new ByteArrayOutputStream();
+        mix.write(new DataOutputStream(hb));
+        HealthEstimator mixBack = HealthEstimator.read(new DataInputStream(new ByteArrayInputStream(hb.toByteArray())));
+        ok(mixBack.size() == 2 && mixBack.countOfKind(3) == 1, "health round trip keeps trip kind");
+
+        // ---- P5 误差回执：出发预测 vs 实际 ----
+        double expFuelErr = 100 * (20 * wJan * Math.abs(5.0 - 4.8) / 4.8 + 20 * wDec * Math.abs(6.0 - 4.8) / 4.8)
+                / (20 * wJan + 20 * wDec);
+        ok(Math.abs(h.fuelError(now) - expFuelErr) < 1e-6, "fuel error receipt weighted by hev km");
+        ok(h.fuelErrorCount() == 2, "fuel error count");
+        // 纯电行程（含预测 16.0、实际 14.0 → 12.5%）
+        h.add(apr, aprEnd, 30, 30, 4.2, 0, Double.NaN, 4, 70, 62, 14.3, 10.2, 0.2, Double.NaN, 16.0, Double.NaN);
+        ok(h.last().predEvRate == 16.0 && Double.isNaN(h.last().predFuelRate), "v3 stores predictions");
+        near(h.evError(now), 12.5, 1e-6, "EV error receipt");
+        ok(h.evErrorCount() == 1, "EV error count only trips with prediction");
+        // 没带预测的旧行不参与误差
+        h.add(apr + 1000, aprEnd + 1000, 30, 30, 4.5, 0, Double.NaN, 4, 70, 62, 14.3, 10.2, 0.2, Double.NaN);
+        near(h.evError(now), 12.5, 1e-4, "trips without prediction are ignored in receipt");
+
+        // v3 序列化往返保留预测字段
+        ByteArrayOutputStream b3 = new ByteArrayOutputStream();
+        h.write(new DataOutputStream(b3));
+        TripHistory back = TripHistory.read(new DataInputStream(new ByteArrayInputStream(b3.toByteArray())));
+        ok(back.size() == 4 && Double.isNaN(back.last().predEvRate)
+                && Math.abs(back.fuelError(now) - h.fuelError(now)) < 1e-9
+                && Math.abs(back.evError(now) - 12.5) < 1e-4,
+                "v3 round trip keeps predictions");
+        // v2 旧文件仍可读（预测缺省 NaN，不参与误差）
+        ByteArrayOutputStream b2 = new ByteArrayOutputStream();
+        DataOutputStream o2 = new DataOutputStream(b2);
+        o2.writeInt(0x53544801); o2.writeInt(2); o2.writeInt(1);
+        o2.writeLong(jan); o2.writeLong(janEnd);
+        o2.writeDouble(20); o2.writeDouble(0); o2.writeDouble(Double.NaN); o2.writeDouble(20); o2.writeDouble(3.4);
+        o2.writeInt(1); o2.writeDouble(50); o2.writeDouble(50); o2.writeDouble(10); o2.writeDouble(10);
+        o2.writeDouble(0.1); o2.writeDouble(1.0);
+        o2.flush();
+        TripHistory old = TripHistory.read(new DataInputStream(new ByteArrayInputStream(b2.toByteArray())));
+        ok(old.size() == 1 && Double.isNaN(old.last().predEvRate) && old.last().fuelRate() == 5.0
+                && Double.isNaN(old.evError(now)) && Double.isNaN(old.fuelError(now)),
+                "reads v2 trip history without predictions");
+
+        // ---- 行程池 SOH 扩样自动接入：新完成一趟纯电长行程后自动喂 capacity 样本 ----
+        RangeModel m = new RangeModel();
+        TripHistory th = new TripHistory();
+        th.add(100, 1000, 20, 0, Double.NaN, 0, Double.NaN, 0, 70, 70, 14, 14, Double.NaN, Double.NaN);
+        m.trips = th;
+        Sample x0 = measured(0, 0, 80, 16.4); x0.ratedKwh = 20.5; x0.instrumentKm = 110;
+        push(m, x0); // 首次只把现有最新行程记为起点，不补喂
+        ok(m.health.countOfKind(3) == 0, "existing trips are not replayed into SOH");
+        th.add(2000, 2000 + 60000, 12, 12, 2.0, 0, Double.NaN, 1, 80, 55, 16.4, 11.35, 0.5, Double.NaN); // start>0
+        Sample x1 = measured(2000, 0, 80, 16.4); x1.ratedKwh = 20.5; x1.instrumentKm = 110;
+        push(m, x1);
+        ok(m.health.countOfKind(3) == 1, "completed EV trip feeds SOH capacity sample");
+        near(m.health.capacity(), 20.2, 1e-6, "trip fed capacity");
+    }
+
     public static void main(String[] args) throws Exception {
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
         gauge(); day(); learning(); parked(); energy(); dynamic(); longTerm(); barVisibility(); monthly();
         regeneration(); upgrade(); energyDomain(); firstLaunch(); coldNight(); journeys(); tripLog(); adbShell();
-        fuel(); hev(); battery(); capsule(); pool();
+        fuel(); hev(); battery(); capsule(); pool(); poolLearning();
         if(args.length>0) {
             RangeModel m=restore(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(args[0])));
             RangeModel reloaded=restore(save(m));

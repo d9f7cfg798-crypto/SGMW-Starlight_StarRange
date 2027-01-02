@@ -60,6 +60,8 @@ final class RangeModel {
     private double energyOdo;
     // Set on restore, cleared by the first accepted sample. Not persisted.
     private boolean restored;
+    // 已经喂给 SOH 行程扩样的最后一条行程结束时间（首次启动只把现有最新行程记为起点，不补喂旧数据）。
+    private long lastSohTrip;
 
     private static int date(Calendar c) {
         return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR);
@@ -578,6 +580,19 @@ final class RangeModel {
         health.accept(socOf(s), s.availableKwh, active, s.time, ratedFor(s));
         // 燃油续航：油量滤波、HEV 里程累计与实测油耗学习（星光纯电的 fuelPct 为 NaN，不会学习）。
         fuel.observe(s.fuelPct, distance, elapsed, engine, active, first, s.time);
+        // 行程收尾后：纯电长行程（≥10 km、SOC 降 ≥25 点）给 SOH 再加一条容量样本（D 类）。
+        // journey.record 在 accept 之后跑，所以新行程在下一个采样才看得到。
+        if (trips != null) {
+            TripHistory.Trip lt = trips.last();
+            if (lt != null && lt.end > lastSohTrip) {
+                boolean seedOnly = lastSohTrip == 0;
+                lastSohTrip = lt.end;
+                if (!seedOnly && lt.hevKm <= 0.5 && Double.isFinite(lt.availStart)
+                        && Double.isFinite(lt.availEnd))
+                    health.tripSegment(lt.socStart, lt.availStart, lt.socEnd, lt.availEnd,
+                            lt.end, ratedFor(s), lt.km);
+            }
+        }
         return true;
     }
 

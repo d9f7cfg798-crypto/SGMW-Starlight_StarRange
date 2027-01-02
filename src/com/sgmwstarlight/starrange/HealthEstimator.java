@@ -9,13 +9,15 @@ import java.util.List;
 /**
  * 电池健康度（SOH）估算。车机 VHAL 没有厂家 SOH、电芯电压、电池温度或循环次数，
  * 只能做容量标定：SOH = 满电可用容量 ÷ 额定容量 × 100%。
- * 三种样本：A 满充锚点、B 充电段（ΔSOC≥30%）、C 放电段（ΔSOC≥30%），
+ * 四种样本：A 满充锚点、B 充电段（ΔSOC≥30%）、C 放电段（ΔSOC≥30%）、
+ * D 行程放电段（单趟 ≥10 km 且 ΔSOC≥25%，来自 1000 趟行程池，权重 ×0.8 略降）。
  * 保留最近 12 条，按 ΔSOC 加权取中位数。误差约 ±2~3%，界面必须标“估算”。
  * 无 Android 依赖；状态只在采样线程访问。
  */
 final class HealthEstimator {
     private static final int MAGIC = 0x53484501, VERSION = 1, MAX = 12;
     static final double MIN_JUMP = 30;        // 标定所需最小 SOC 跨度（百分点）
+    static final double TRIP_MIN_JUMP = 25, TRIP_MIN_KM = 10, TRIP_WEIGHT = 0.8;
     static final double MIN_RATIO = 0.5, MAX_RATIO = 1.05;
 
     static final class Sample {
@@ -75,6 +77,20 @@ final class HealthEstimator {
         }
     }
 
+    /**
+     * D：行程放电段（行程池里完成的一趟，纯电、≥10 km、SOC 降 ≥25 个百分点）。
+     * 可用电量差 ÷ SOC 差得到容量；权重按 ΔSOC 再乘 0.8（短段量化误差比满充/充电段大）。
+     */
+    void tripSegment(double socStart, double availStart, double socEnd, double availEnd,
+                     long time, double rated, double km) {
+        if (!(km >= TRIP_MIN_KM)) return;
+        if (!Double.isFinite(socStart) || !Double.isFinite(socEnd)
+                || !Double.isFinite(availStart) || !Double.isFinite(availEnd)) return;
+        double drop = socStart - socEnd;
+        if (drop < TRIP_MIN_JUMP || availStart <= availEnd) return;
+        add((availStart - availEnd) * 100 / drop, drop * TRIP_WEIGHT, time, 3, rated);
+    }
+
     private void add(double capacity, double weight, long time, int kind, double rated) {
         if (!Double.isFinite(capacity) || capacity <= 0) return;
         if (rated > 0 && (capacity < MIN_RATIO * rated || capacity > MAX_RATIO * rated)) return;
@@ -83,6 +99,23 @@ final class HealthEstimator {
     }
 
     int size() { return samples.size(); }
+
+    int countOfKind(int kind) {
+        int n = 0;
+        for (Sample s : samples) if (s.kind == kind) n++;
+        return n;
+    }
+
+    /** 样本覆盖的季节位图（bit0 春…bit3 冬），没有样本为 0；无车外温度信号，用月份推导。 */
+    int seasonMask() {
+        int mask = 0;
+        for (Sample s : samples) {
+            int season = TripHistory.seasonOf(s.time);
+            if (season >= 0) mask |= 1 << season;
+        }
+        return mask;
+    }
+
     boolean ready() { return !samples.isEmpty(); }
 
     long latest() {
@@ -136,7 +169,7 @@ final class HealthEstimator {
             double cap = in.readDouble(), w = in.readDouble(), soc = in.readDouble();
             long time = in.readLong();
             int kind = in.readInt();
-            if (!Double.isFinite(cap) || cap <= 0 || !(w > 0) || kind < 0 || kind > 2)
+            if (!Double.isFinite(cap) || cap <= 0 || !(w > 0) || kind < 0 || kind > 3)
                 throw new IOException("bad health record");
             h.samples.add(new Sample(cap, w, soc, time, kind));
         }

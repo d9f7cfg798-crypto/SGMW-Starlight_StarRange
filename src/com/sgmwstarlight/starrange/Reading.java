@@ -15,6 +15,10 @@ final class Reading {
     final HealthEstimator healthLog;
     final FuelModel fuelLog;
     final ChargeCurve curve;
+    final TripHistory tripLog;
+    // 学习置信度与误差回执：行程池趟数/里程、纯电与燃油的「预测 vs 实际」平均绝对误差。
+    final String learnedPoolKm, evError, fuelError;
+    final int learnedTrips;
     // 充电实时页的当前读数（功率取绝对值、电流取绝对值显示，原符号在电池页说明）。
     final String chargePower, chargeCurrent, chargeVoltage;
     final boolean hybrid;
@@ -60,6 +64,13 @@ final class Reading {
         healthLog = m == null ? null : m.health;
         fuelLog = m == null ? null : m.fuel;
         curve = m == null ? null : m.curve;
+        tripLog = m == null ? null : m.trips;
+        learnedTrips = tripLog == null ? 0 : tripLog.size();
+        learnedPoolKm = tripLog == null ? "—" : decimal(tripLog.totalKm());
+        double evErr = m == null || m.trips == null ? Double.NaN : m.trips.evError(m.lastTime);
+        evError = Double.isFinite(evErr) ? String.format(Locale.US, "±%.1f%%", evErr) : "—";
+        double fuelErr = m == null || m.trips == null ? Double.NaN : m.trips.fuelError(m.lastTime);
+        fuelError = Double.isFinite(fuelErr) ? String.format(Locale.US, "±%.1f%%", fuelErr) : "—";
         chargePower = m == null || !Double.isFinite(m.lastKw) ? "—" : decimal(Math.abs(m.lastKw));
         chargeCurrent = m == null || !Double.isFinite(m.lastAmp) ? "—" : decimal(Math.abs(m.lastAmp));
         chargeVoltage = m == null || !Double.isFinite(m.lastVolt) ? "—" : decimal(m.lastVolt);
@@ -102,6 +113,8 @@ final class Reading {
                 && combined.equals(other.combined)
                 && chargePower.equals(other.chargePower) && chargeCurrent.equals(other.chargeCurrent)
                 && chargeVoltage.equals(other.chargeVoltage)
+                && learnedTrips == other.learnedTrips && learnedPoolKm.equals(other.learnedPoolKm)
+                && evError.equals(other.evError) && fuelError.equals(other.fuelError)
                 && evPercent == other.evPercent && fuelPercent == other.fuelPercent && combPercent == other.combPercent
                 && avg.equals(other.avg) && today.equals(other.today) && since.equals(other.since)
                 && instrument.equals(other.instrument);
